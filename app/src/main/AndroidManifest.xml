@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Wear OS's own home declared this permission; the watch faces protect their control service with it
+         (androidx.wear.watchface.control.WatchFaceControlService). Signature: only the launcher holds it. -->
+    <permission
+        android:name="com.google.android.wearable.permission.BIND_WATCH_FACE_CONTROL"
+        android:protectionLevel="signature" />
+
+    <uses-permission android:name="com.google.android.wearable.permission.BIND_WATCH_FACE_CONTROL" />
+    <!-- Privileged (platform key, priv-app): setting the watch face as the live wallpaper -->
+    <uses-permission
+        android:name="android.permission.SET_WALLPAPER_COMPONENT"
+        tools:ignore="ProtectedPermissions" />
+
+    <queries>
+        <!-- Watch faces are live wallpapers with a control service -->
+        <intent>
+            <action android:name="android.service.wallpaper.WallpaperService" />
+        </intent>
+        <intent>
+            <action android:name="com.google.android.wearable.action.WATCH_FACE_CONTROL" />
+        </intent>
+    </queries>
+
+    <!-- Backup: allowBackup="false" covers Android 11; the rules cover later versions. Icon: the system's
+         default until the launcher's own (the launcher has no entry in the app list). -->
+    <application
+        android:name=".LauncherApplication"
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:icon="@android:drawable/sym_def_app_icon"
+        tools:ignore="DataExtractionRules"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.Launcher">
+
+        <activity
+            android:name=".HomeActivity"
+            android:clearTaskOnLaunch="true"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:resumeWhilePausing="true"
+            android:stateNotNeeded="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <!-- A black wallpaper: shown when no watch face can be hosted, and set for a moment to make the
+             system start the face's wallpaper engine again -->
+        <service
+            android:name=".face.BlankWallpaperService"
+            android:exported="true"
+            android:permission="android.permission.BIND_WALLPAPER">
+            <intent-filter>
+                <action android:name="android.service.wallpaper.WallpaperService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.wallpaper"
+                android:resource="@xml/blank_wallpaper" />
+        </service>
+    </application>
+</manifest>
