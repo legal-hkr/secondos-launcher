@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Watch profile: Montblanc Summit 3 (bluefish). Everything the launcher knows about this watch. -->
+<device>
+    <!-- Faces shown in the picker until the user changes it; the first one is the default face (UltraBlack:
+         the owner's choice, 14 Dec 2026).
+         marksBand: where the status marks go on that face ("top" or "bottom"). -->
+    <face
+        package="com.montblanc.smartwatch.configurator.x.s3.mgram.ultrablack"
+        service="com.montblanc.smartwatch.configurator.mbframework.ui.watchface.service.MBMGramWatchFaceService"
+        marksBand="top" />
+    <face
+        package="com.montblanc.smartwatch.configurator.x.s3.modern"
+        service="com.montblanc.smartwatch.configurator.mbframework.ui.watchface.service.MBModernWatchFaceService"
+        marksBand="top" />
+    <ownFace />
+
+    <!-- Apps of the manufacturer left out of the app list (only its faces are used) -->
+    <hiddenPackagePrefix value="com.montblanc." />
+
+    <!-- Buttons above and below the crown (stock key layout gpio-keys.kl) -->
+    <button position="top" keyCode="KEYCODE_STEM_PRIMARY" />
+    <button position="bottom" keyCode="KEYCODE_STEM_1" />
+
+    <!-- Wake-up sensor for raising the wrist: android.sensor.wrist_tilt_gesture -->
+    <wristTilt sensorType="26" />
+</device>

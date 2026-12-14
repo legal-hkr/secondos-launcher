@@ -69,7 +69,13 @@ dependencies {
     implementation(libs.wear.compose.material3)
     implementation(libs.wear.compose.foundation)
 
+    implementation(libs.wear.compose.navigation3)
+    implementation(libs.navigation3.runtime)
+    implementation(libs.navigation3.ui)
+    implementation(libs.datastore.preferences)
+
     implementation(libs.watchface.client)
+    implementation(libs.watchface.editor)
 
     testImplementation(libs.junit)
 }

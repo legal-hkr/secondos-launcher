@@ -1,0 +1,243 @@
+package sh.hnet.watch.launcher.ui
+
+import android.app.WallpaperManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.text.format.DateFormat
+import androidx.annotation.DrawableRes
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.wear.compose.foundation.CurvedLayout
+import androidx.wear.compose.foundation.CurvedModifier
+import androidx.wear.compose.foundation.padding
+import androidx.wear.compose.material3.CircularProgressIndicator
+import androidx.wear.compose.material3.Icon
+import androidx.wear.compose.material3.MaterialTheme
+import androidx.wear.compose.material3.ProgressIndicatorDefaults
+import androidx.wear.compose.material3.Text
+import androidx.wear.compose.material3.curvedText
+import java.text.NumberFormat
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import sh.hnet.watch.launcher.R
+import sh.hnet.watch.launcher.device.MarksBand
+import sh.hnet.watch.launcher.face.FaceState
+import sh.hnet.watch.launcher.status.WatchStatus
+
+/** Battery level at or below which the low battery mark shows (SPEC §3.2.2). */
+private const val LOW_BATTERY = 15
+
+/**
+ * The root: the face host (SPEC §3.2). A live face draws in the wallpaper layer under this transparent screen; the
+ * own face and the failed state draw here. Long press opens the picker, a tap goes to the face.
+ */
+@Composable
+fun FaceScreen(
+    state: FaceState,
+    status: WatchStatus,
+    marksBand: MarksBand,
+    chargingRingVisible: Boolean,
+    /** The face is on top (no screen over it): it takes touches. */
+    interactive: Boolean,
+    onLongPress: () -> Unit,
+) {
+    val view = LocalView.current
+    val haptics = LocalHapticFeedback.current
+    val wallpaperManager = WallpaperManager.getInstance(LocalContext.current)
+    Box(
+        Modifier
+            .fillMaxSize()
+            .pointerInput(interactive) {
+                if (!interactive) return@pointerInput
+                detectTapGestures(
+                    onLongPress = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onLongPress()
+                    },
+                    onTap = { position ->
+                        // Faces react to taps through the wallpaper commands (androidx's engine handles COMMAND_TAP)
+                        view.windowToken?.let { token ->
+                            wallpaperManager.sendWallpaperCommand(token, WallpaperManager.COMMAND_TAP, position.x.toInt(), position.y.toInt(), 0, null)
+                        }
+                    },
+                )
+            },
+    ) {
+        when (state) {
+            is FaceState.Running -> Unit
+            is FaceState.Starting -> Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
+            FaceState.Own -> OwnFace(status)
+            is FaceState.Failed -> {
+                OwnFace(status)
+                if (state.noteVisible) FailedNote(state.name)
+            }
+        }
+        StatusMarks(status, if (state is FaceState.Running) marksBand else MarksBand.TOP)
+        ChargingRing(chargingRingVisible, status.batteryLevel)
+    }
+}
+
+/** The launcher's own face (SPEC §3.3): date, time, battery; recomposed each minute. */
+@Composable
+fun OwnFace(status: WatchStatus, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    var now by remember { mutableStateOf(LocalDateTime.now()) }
+    DisposableEffect(context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                now = LocalDateTime.now()
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_TIME_TICK)
+            addAction(Intent.ACTION_TIME_CHANGED)
+            addAction(Intent.ACTION_TIMEZONE_CHANGED)
+        }
+        ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        now = LocalDateTime.now()
+        onDispose { context.unregisterReceiver(receiver) }
+    }
+    val locale = LocalConfiguration.current.locales[0]
+    val date = remember(now.toLocalDate(), locale) {
+        now.format(DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, "EEEMMMd"), locale))
+    }
+    val hours = now.format(DateTimeFormatter.ofPattern(if (DateFormat.is24HourFormat(context)) "HH" else "h", locale))
+    val minutes = now.format(DateTimeFormatter.ofPattern("mm", locale))
+    val colors = MaterialTheme.colorScheme
+    Column(
+        modifier.fillMaxSize().background(colors.background),
+        verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(date, style = MaterialTheme.typography.titleSmall, color = colors.onSurfaceVariant)
+        Text(
+            buildAnnotatedString {
+                withStyle(SpanStyle(color = colors.primary)) { append(hours) }
+                append(":")
+                append(minutes)
+            },
+            style = MaterialTheme.typography.numeralExtraLarge.copy(fontFeatureSettings = "tnum"),
+            color = colors.onBackground,
+        )
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Icon(painterResource(batteryIcon(status.batteryLevel)), contentDescription = null, modifier = Modifier.size(14.dp), tint = colors.onSurfaceVariant)
+            Text(percent(status.batteryLevel, locale), style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+        }
+    }
+}
+
+/** "Modern – not working" curved at the bottom (SPEC §3.2.3). */
+@Composable
+private fun FailedNote(name: String) {
+    val text = stringResource(R.string.msg_face_failed, name)
+    val color = MaterialTheme.colorScheme.onSurfaceVariant
+    val style = MaterialTheme.typography.arcSmall
+    CurvedLayout(Modifier.fillMaxSize(), anchor = 90f) {
+        curvedText(text, style = style, color = color, modifier = CurvedModifier.padding(8.dp))
+    }
+}
+
+/** At most three marks by priority, in one row in the top or bottom band (SPEC §3.2.2). */
+@Composable
+private fun StatusMarks(status: WatchStatus, band: MarksBand) {
+    val marks = buildList {
+        if (status.charging) add(Mark.Charging)
+        if (!status.charging && status.batteryLevel <= LOW_BATTERY) add(Mark.Low)
+        if (status.airplaneMode) add(Mark.Airplane)
+        if (status.doNotDisturb) add(Mark.DoNotDisturb)
+        if (status.batterySaver) add(Mark.BatterySaver)
+    }.take(3)
+    if (marks.isEmpty()) return
+    val locale = LocalConfiguration.current.locales[0]
+    val color = MaterialTheme.colorScheme.onBackground
+    Box(Modifier.fillMaxSize().padding(vertical = 12.dp)) {
+        Row(
+            Modifier.align(if (band == MarksBand.TOP) Alignment.TopCenter else Alignment.BottomCenter),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            marks.forEach { mark ->
+                val description = when (mark) {
+                    Mark.Charging -> stringResource(R.string.content_description_charging, percent(status.batteryLevel, locale))
+                    else -> stringResource(mark.description)
+                }
+                Icon(painterResource(mark.icon), contentDescription = description, modifier = Modifier.size(13.dp), tint = color)
+                if (mark == Mark.Charging) {
+                    Text(percent(status.batteryLevel, locale), style = MaterialTheme.typography.labelSmall, color = color)
+                }
+            }
+        }
+    }
+}
+
+private enum class Mark(@param:DrawableRes val icon: Int, val description: Int) {
+    Charging(R.drawable.ic_bolt, R.string.content_description_charging),
+    Low(R.drawable.ic_battery_alert, R.string.content_description_battery_low),
+    Airplane(R.drawable.ic_flight, R.string.content_description_airplane),
+    DoNotDisturb(R.drawable.ic_do_not_disturb_on, R.string.content_description_dnd),
+    BatterySaver(R.drawable.ic_energy_savings_leaf, R.string.content_description_battery_saver),
+}
+
+/** The charging ring over the face for 3 s after the charger is connected (SPEC §3.2.4). */
+@Composable
+private fun ChargingRing(visible: Boolean, level: Int) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()),
+        exit = fadeOut(MaterialTheme.motionScheme.defaultEffectsSpec()),
+    ) {
+        CircularProgressIndicator(
+            progress = { level / 100f },
+            modifier = Modifier.fillMaxSize(),
+            colors = ProgressIndicatorDefaults.colors(indicatorColor = MaterialTheme.colorScheme.primary, trackColor = MaterialTheme.colorScheme.surfaceContainer),
+        )
+    }
+}
+
+private fun percent(level: Int, locale: Locale): String = NumberFormat.getPercentInstance(locale).format(level / 100.0)
+
+@DrawableRes
+private fun batteryIcon(level: Int): Int = when {
+    level >= 95 -> R.drawable.ic_battery_full
+    level >= 80 -> R.drawable.ic_battery_6_bar
+    level >= 65 -> R.drawable.ic_battery_5_bar
+    level >= 50 -> R.drawable.ic_battery_4_bar
+    level >= 35 -> R.drawable.ic_battery_3_bar
+    level >= 20 -> R.drawable.ic_battery_2_bar
+    level >= 5 -> R.drawable.ic_battery_1_bar
+    else -> R.drawable.ic_battery_0_bar
+}

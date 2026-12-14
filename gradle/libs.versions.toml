@@ -7,6 +7,8 @@ lifecycle = "2.11.1"
 composeBom = "2026.12.00"
 wearCompose = "1.7.2"
 watchface = "1.2.1"
+navigation3 = "1.2.2"
+datastore = "1.3.0"
 junit = "4.13.2"
 
 [libraries]
@@ -22,6 +24,11 @@ compose-ui-tooling-preview = { group = "androidx.compose.ui", name = "ui-tooling
 wear-compose-material3 = { group = "androidx.wear.compose", name = "compose-material3", version.ref = "wearCompose" }
 wear-compose-foundation = { group = "androidx.wear.compose", name = "compose-foundation", version.ref = "wearCompose" }
 watchface-client = { group = "androidx.wear.watchface", name = "watchface-client", version.ref = "watchface" }
+watchface-editor = { group = "androidx.wear.watchface", name = "watchface-editor", version.ref = "watchface" }
+wear-compose-navigation3 = { group = "androidx.wear.compose", name = "compose-navigation3", version.ref = "wearCompose" }
+navigation3-runtime = { group = "androidx.navigation3", name = "navigation3-runtime", version.ref = "navigation3" }
+navigation3-ui = { group = "androidx.navigation3", name = "navigation3-ui", version.ref = "navigation3" }
+datastore-preferences = { group = "androidx.datastore", name = "datastore-preferences", version.ref = "datastore" }
 
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 

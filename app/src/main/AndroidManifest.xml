@@ -9,32 +9,54 @@
         android:protectionLevel="signature" />
 
     <uses-permission android:name="com.google.android.wearable.permission.BIND_WATCH_FACE_CONTROL" />
-    <!-- Privileged (platform key, priv-app): setting the watch face as the live wallpaper -->
+    <!-- System permissions of the watch's home (platform key, priv-app; privapp list in secondos-vendor) -->
     <uses-permission
         android:name="android.permission.SET_WALLPAPER_COMPONENT"
         tools:ignore="ProtectedPermissions" />
+    <!-- Waking the screen on wrist raise and on connecting the charger -->
+    <uses-permission
+        android:name="android.permission.DEVICE_POWER"
+        tools:ignore="ProtectedPermissions" />
+    <!-- AOSP's status bar disabled (shade, icons, heads-up): the launcher is the watch's interface -->
+    <uses-permission
+        android:name="android.permission.STATUS_BAR"
+        tools:ignore="ProtectedPermissions" />
+    <!-- Back to the face when the watch wakes after 30 s over another app -->
+    <uses-permission
+        android:name="android.permission.START_ACTIVITIES_FROM_BACKGROUND"
+        tools:ignore="ProtectedPermissions" />
 
     <queries>
-        <!-- Watch faces are live wallpapers with a control service -->
+        <!-- Watch faces: live wallpapers with a control service and an editor -->
         <intent>
             <action android:name="android.service.wallpaper.WallpaperService" />
         </intent>
         <intent>
             <action android:name="com.google.android.wearable.action.WATCH_FACE_CONTROL" />
         </intent>
+        <intent>
+            <action android:name="androidx.wear.watchface.editor.action.WATCH_FACE_EDITOR" />
+        </intent>
+        <!-- The app list -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
     </queries>
 
-    <!-- Backup: allowBackup="false" covers Android 11; the rules cover later versions. Icon: the system's
-         default until the launcher's own (the launcher has no entry in the app list). -->
+    <!-- Persistent: the system keeps the watch's home running (wrist sensor, face host). Backup: allowBackup="false"
+         covers Android 11; the rules cover later versions. Icon: the system's default until the launcher's own (the
+         launcher has no entry in the app list). -->
     <application
         android:name=".LauncherApplication"
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@android:drawable/sym_def_app_icon"
-        tools:ignore="DataExtractionRules"
         android:label="@string/app_name"
+        android:persistent="true"
         android:supportsRtl="true"
-        android:theme="@style/Theme.Launcher">
+        android:theme="@style/Theme.Launcher"
+        tools:ignore="DataExtractionRules">
 
         <activity
             android:name=".HomeActivity"
@@ -51,10 +73,22 @@
             </intent-filter>
         </activity>
 
-        <!-- A black wallpaper: shown when no watch face can be hosted, and set for a moment to make the
-             system start the face's wallpaper engine again -->
+        <!-- The buttons beside the crown, from SecondOS's global_keys.xml; only the system can send them -->
+        <receiver
+            android:name=".device.ButtonReceiver"
+            android:exported="true"
+            android:permission="android.permission.INJECT_EVENTS">
+            <intent-filter>
+                <action android:name="android.intent.action.GLOBAL_BUTTON" />
+            </intent-filter>
+        </receiver>
+
+        <!-- A black wallpaper: under the launcher's own face, set for a moment to make the system start a face's
+             wallpaper engine again, and the system's default and fallback wallpaper (SecondOS overlay). Direct boot aware:
+             the fallback runs from boot until the storage is unlocked. -->
         <service
             android:name=".face.BlankWallpaperService"
+            android:directBootAware="true"
             android:exported="true"
             android:permission="android.permission.BIND_WALLPAPER">
             <intent-filter>

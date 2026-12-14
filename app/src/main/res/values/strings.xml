@@ -1,4 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Launcher</string>
+
+    <string name="title_apps">Apps</string>
+    <string name="msg_no_apps">No apps</string>
+    <string name="error_cant_open">Can’t open</string>
+
+    <string name="button_edit">Edit</string>
+    <string name="title_all_faces">All faces</string>
+    <string name="title_faces">Faces</string>
+    <string name="label_current_face">Current</string>
+    <string name="label_visible_count">Visible: %d</string>
+    <string name="label_face_not_working">Not working</string>
+    <string name="msg_face_failed">%s – not working</string>
+
+    <string name="content_description_charging">Charging (%s)</string>
+    <string name="content_description_battery_low">Battery low</string>
+    <string name="content_description_airplane">Airplane mode</string>
+    <string name="content_description_dnd">Do not disturb</string>
+    <string name="content_description_battery_saver">Battery saver</string>
 </resources>

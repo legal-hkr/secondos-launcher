@@ -3,118 +3,297 @@ package sh.hnet.watch.launcher.face
 import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Context
+import android.graphics.Bitmap
 import android.util.Log
+import androidx.wear.watchface.RenderParameters
 import androidx.wear.watchface.client.DeviceConfig
+import androidx.wear.watchface.client.EditorListener
+import androidx.wear.watchface.client.EditorServiceClient
+import androidx.wear.watchface.client.EditorState
 import androidx.wear.watchface.client.InteractiveWatchFaceClient
 import androidx.wear.watchface.client.WatchFaceControlClient
+import androidx.wear.watchface.client.WatchFaceId
 import androidx.wear.watchface.client.WatchUiState
+import androidx.wear.watchface.editor.EditorRequest
+import androidx.wear.watchface.editor.WatchFaceEditorContract
+import java.time.Instant
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import sh.hnet.watch.launcher.device.DeviceProfile
+import sh.hnet.watch.launcher.settings.LauncherSettings
 
 private const val TAG = "FaceHost"
-
-/** The watch faces preferred until the face picker exists: the owner's Montblanc Modern, then UltraBlack. */
-private val PREFERRED_FACES = listOf(
-    ComponentName(
-        "com.montblanc.smartwatch.configurator.x.s3.modern",
-        "com.montblanc.smartwatch.configurator.mbframework.ui.watchface.service.MBModernWatchFaceService"
-    ),
-    ComponentName(
-        "com.montblanc.smartwatch.configurator.x.s3.mgram.ultrablack",
-        "com.montblanc.smartwatch.configurator.mbframework.ui.watchface.service.MBMGramWatchFaceService"
-    )
-)
 
 /** Time the face's control service needs to note a pending instance (one binder call). */
 private const val PENDING_MS = 1500L
 
-/** Time the system needs to start the face's wallpaper engine, which takes the pending instance. */
-private const val ENGINE_MS = 15_000L
+/** Time the system needs to start the face's wallpaper engine, which takes the pending instance (LOGIKA §3). */
+private const val ENGINE_MS = 10_000L
+
+/** A face that crashes again within this time after a reconnection is given up (LOGIKA §3). */
+private const val CRASH_WINDOW_MS = 60_000L
+
+/** Time a face may take to draw itself for the picker. */
+private const val RENDER_MS = 2000L
+
+/** What the face host shows. */
+sealed interface FaceState {
+    val face: FaceId
+
+    /** Connecting (black, marks). */
+    data class Starting(override val face: FaceId) : FaceState
+
+    /** The face draws in the wallpaper layer. */
+    data class Running(override val face: FaceId.Live) : FaceState
+
+    /** The launcher's own face is current. */
+    data object Own : FaceState {
+        override val face: FaceId = FaceId.Own
+    }
+
+    /**
+     * The face can't be hosted: the own face draws, with "<name> – not working" until the picker opens
+     * (SPEC §3.2.3).
+     */
+    data class Failed(override val face: FaceId.Live, val name: String, val noteVisible: Boolean = true) : FaceState
+}
 
 /**
- * Hosts an androidx.wear.watchface watch face as Wear OS 3's home does. The face is a live wallpaper, but its
- * engine draws nothing until a host gives it an interactive instance: the host binds the face's control service
- * (WatchFaceControlClient), asks for the instance – the service keeps it pending –, then sets the face as the
- * wallpaper; the new engine takes the pending instance and starts drawing. The face saves the instance's
- * parameters, so after a reboot its engine starts by itself and the host only reconnects.
+ * Hosts androidx.wear.watchface watch faces as Wear OS 3's home does (LOGIKA §3). A face is a live wallpaper,
+ * but its engine draws nothing until a host gives it an interactive instance: the host binds the face's control
+ * service (WatchFaceControlClient), asks for the instance – the service keeps it pending –, then sets the face as
+ * the wallpaper; the new engine takes the pending instance and starts drawing. The face saves the instance's
+ * parameters, so after a reboot its engine starts by itself and the host only reconnects. The host keeps each
+ * face's style (LauncherSettings.faceStyle) and passes it on every connection.
  */
-class FaceHost(private val context: Context, private val scope: CoroutineScope) {
+class FaceHost(
+    private val context: Context,
+    private val scope: CoroutineScope,
+    private val settings: LauncherSettings,
+    private val profile: DeviceProfile,
+) {
+    private val _state = MutableStateFlow<FaceState>(FaceState.Starting(FaceId.Own))
+    val state: StateFlow<FaceState> = _state.asStateFlow()
+
     private var job: Job? = null
-    private var controlClient: WatchFaceControlClient? = null
-    private var interactiveClient: InteractiveWatchFaceClient? = null
+    private var lastCrashAt = 0L
 
-    /** Connects to the current face, choosing one first if needed; does nothing while connected or connecting. */
+    /** The connection to the current face; everything in it is closed together. */
+    private class Connection(
+        val face: FaceId.Live,
+        val control: WatchFaceControlClient,
+        val client: InteractiveWatchFaceClient,
+        val disconnectListener: InteractiveWatchFaceClient.ClientDisconnectListener,
+        val editor: EditorServiceClient?,
+        val editorListener: EditorListener,
+    )
+
+    private var connection: Connection? = null
+
+    /** Hosts the face chosen last (or the profile's default) once, at the launcher's start. */
     fun start() {
-        if (job?.isActive == true || interactiveClient != null) return
+        if (job != null) return
         job = scope.launch {
-            val face = chooseFace()
-            if (face == null) {
-                Log.w(TAG, "No watch face installed")
-                setWallpaper(context, ComponentName(context, BlankWallpaperService::class.java))
-                return@launch
+            val faces = installedFaces(context).map { it.id }
+            val chosen = settings.currentFaceNow()?.takeIf { it in faces }
+                ?: profile.defaultFaces.firstOrNull { it in faces }
+                ?: faces.first()
+            host(chosen)
+        }
+    }
+
+    /** Makes [face] the current face (the picker). It's saved only once it runs, or when it is the own face. */
+    fun select(face: FaceId) {
+        if (face == _state.value.face && _state.value !is FaceState.Failed) return
+        job?.cancel()
+        job = scope.launch {
+            host(face)
+            if (_state.value !is FaceState.Failed) settings.setCurrentFace(face)
+        }
+    }
+
+    /** The picker opened: the failure note goes (SPEC §3.2.3); the face stays failed. */
+    fun dismissFailureNote() {
+        _state.update { if (it is FaceState.Failed) it.copy(noteVisible = false) else it }
+    }
+
+    private suspend fun host(face: FaceId) {
+        close()
+        when (face) {
+            FaceId.Own -> {
+                setBlank()
+                _state.value = FaceState.Own
             }
-            try {
-                interactiveClient = connect(face)
-                Log.i(TAG, "Watch face hosted: ${face.flattenToShortString()}")
-            } catch (e: Exception) {
-                Log.e(TAG, "Watch face not hosted: ${face.flattenToShortString()}", e)
-                close()
-                setWallpaper(context, ComponentName(context, BlankWallpaperService::class.java))
+            is FaceId.Live -> {
+                _state.value = FaceState.Starting(face)
+                try {
+                    connection = connect(face)
+                    _state.value = FaceState.Running(face)
+                    Log.i(TAG, "Watch face hosted: ${face.component.flattenToShortString()}")
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.e(TAG, "Watch face not hosted: ${face.component.flattenToShortString()}", e)
+                    fail(face)
+                }
             }
         }
     }
 
-    private fun chooseFace(): ComponentName? {
-        val faces = installedWatchFaces(context)
-        val current = currentWallpaper(context)
-        return when {
-            current in faces -> current
-            else -> PREFERRED_FACES.firstOrNull { it in faces } ?: faces.firstOrNull()
-        }
-    }
-
-    private suspend fun connect(face: ComponentName): InteractiveWatchFaceClient {
-        val control = WatchFaceControlClient.createWatchFaceControlClient(context, face.packageName)
-        controlClient = control
-        val instance = scope.async {
-            control.getOrCreateInteractiveWatchFaceClient(
-                instanceId = "secondos:${face.flattenToShortString()}",
-                deviceConfig = DeviceConfig(
-                    hasLowBitAmbient = false,
-                    // AMOLED
-                    hasBurnInProtection = true,
-                    analogPreviewReferenceTimeMillis = 0,
-                    digitalPreviewReferenceTimeMillis = 0
-                ),
-                watchUiState = WatchUiState(inAmbientMode = false, interruptionFilter = NotificationManager.INTERRUPTION_FILTER_ALL),
-                userStyle = null,
-                slotIdToComplicationData = null,
-                previewImageUpdateRequestedExecutor = context.mainExecutor,
-                previewImageUpdateRequestedListener = {}
-            )
-        }
-        // The face's engine already runs this instance (after a reboot, or the launcher restarted)
-        withTimeoutOrNull(PENDING_MS) { instance.await() }?.let { return it }
-        // Otherwise the instance is pending: start the face's engine anew, so that it takes it. Setting the
-        // same wallpaper again doesn't restart the engine, hence the blank one in between.
-        setWallpaper(context, ComponentName(context, BlankWallpaperService::class.java))
-        setWallpaper(context, face)
+    private suspend fun connect(face: FaceId.Live): Connection = coroutineScope {
+        val component = face.component
+        val control = WatchFaceControlClient.createWatchFaceControlClient(context, component.packageName)
         try {
-            return withTimeout(ENGINE_MS) { instance.await() }
-        } catch (e: Exception) {
-            instance.cancel()
+            val style = settings.faceStyle(face)
+            Log.i(TAG, "Connecting with ${style?.userStyleMap?.size ?: "no"} stored style settings: ${component.flattenToShortString()}")
+            val instance = async {
+                control.getOrCreateInteractiveWatchFaceClient(
+                    instanceId = instanceId(component),
+                    deviceConfig = DeviceConfig(
+                        hasLowBitAmbient = false,
+                        // AMOLED
+                        hasBurnInProtection = true,
+                        analogPreviewReferenceTimeMillis = 0,
+                        digitalPreviewReferenceTimeMillis = 0,
+                    ),
+                    watchUiState = WatchUiState(inAmbientMode = false, interruptionFilter = NotificationManager.INTERRUPTION_FILTER_ALL),
+                    userStyle = style,
+                    slotIdToComplicationData = null,
+                    previewImageUpdateRequestedExecutor = context.mainExecutor,
+                    previewImageUpdateRequestedListener = {},
+                )
+            }
+            // The face's engine already runs this instance (after a reboot, or the launcher restarted); otherwise
+            // the instance is pending: start the face's engine anew, so that it takes it. Setting the same
+            // wallpaper again doesn't restart the engine, hence the blank one in between.
+            val client = withTimeoutOrNull(PENDING_MS) { instance.await() } ?: run {
+                setWallpaper(context, blankWallpaper(context))
+                setWallpaper(context, component)
+                withTimeout(ENGINE_MS) { instance.await() }
+            }
+            attach(face, control, client)
+        } catch (e: Throwable) {
+            quietly { control.close() }
             throw e
         }
     }
 
+    private fun attach(face: FaceId.Live, control: WatchFaceControlClient, client: InteractiveWatchFaceClient): Connection {
+        val disconnectListener = object : InteractiveWatchFaceClient.ClientDisconnectListener {
+            override fun onClientDisconnected(disconnectReason: Int) {
+                // Only the current connection's face counts, not one closed meanwhile
+                if (connection?.client !== client) return
+                Log.w(TAG, "Watch face disconnected ($disconnectReason): ${face.component.flattenToShortString()}")
+                onCrash(face)
+            }
+        }
+        client.addClientDisconnectListener(disconnectListener, context.mainExecutor)
+        // The face's editor commits its style here; the host keeps it (LauncherSettings.faceStyle)
+        val editorListener = object : EditorListener {
+            override fun onEditorStateChanged(editorState: EditorState) {
+                // Only the current face's editor reports here (the listener is on its own control service)
+                Log.i(TAG, "Editor closed: commit ${editorState.shouldCommitChanges}, ${editorState.userStyle.userStyleMap.size} style settings, id ${editorState.watchFaceId.id}")
+                if (!editorState.shouldCommitChanges) return
+                scope.launch { settings.setFaceStyle(face, editorState.userStyle) }
+            }
+        }
+        val editor = runCatching { control.getEditorServiceClient().also { it.addListener(editorListener, context.mainExecutor) } }
+            .onFailure { Log.w(TAG, "No editor service: ${face.component.flattenToShortString()}", it) }
+            .getOrNull()
+        return Connection(face, control, client, disconnectListener, editor, editorListener)
+    }
+
+    private fun onCrash(face: FaceId.Live) {
+        val now = System.currentTimeMillis()
+        val again = now - lastCrashAt < CRASH_WINDOW_MS
+        lastCrashAt = now
+        job?.cancel()
+        job = scope.launch {
+            if (again) {
+                fail(face)
+            } else {
+                // One more try, after the system restarted the face's process
+                delay(2000)
+                host(face)
+            }
+        }
+    }
+
+    private fun fail(face: FaceId.Live) {
+        close()
+        setBlank()
+        val name = installedFaces(context).firstOrNull { it.id == face }?.name ?: face.component.packageName
+        _state.value = FaceState.Failed(face, name)
+    }
+
+    /** The black wallpaper under the own face; the own face must work even when the wallpapers don't. */
+    private fun setBlank() {
+        runCatching { setWallpaper(context, blankWallpaper(context)) }
+            .onFailure { Log.e(TAG, "Blank wallpaper not set", it) }
+    }
+
+    /** The current face drawn now, for the picker's entrance (SPEC §3.4, LOGIKA §5); null when it isn't running. */
+    suspend fun renderCurrent(): Bitmap? {
+        val client = connection?.client ?: return null
+        return withContext(Dispatchers.IO) {
+            withTimeoutOrNull(RENDER_MS) {
+                try {
+                    client.renderWatchFaceToBitmap(RenderParameters.DEFAULT_INTERACTIVE, Instant.now(), null, null)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Watch face not rendered", e)
+                    null
+                }
+            }
+        }
+    }
+
+    /**
+     * The face's own editor (LOGIKA §4), for the current running face: it runs in the face's process, finds our
+     * instance by its id and changes it live; on commit the style comes back through the editor listener.
+     */
+    fun editIntent(face: FaceId.Live) = WatchFaceEditorContract().createIntent(
+        context,
+        EditorRequest(
+            watchFaceComponentName = face.component,
+            editorPackageName = face.component.packageName,
+            initialUserStyle = null,
+            watchFaceId = WatchFaceId(instanceId(face.component)),
+            headlessDeviceConfig = null,
+            previewScreenshotParams = null,
+        ),
+    )
+
+    private fun instanceId(face: ComponentName) = "secondos:${face.flattenToShortString()}"
+
+    /** Closes the current connection; each call may fail on a dead face process (DeadObjectException). */
     private fun close() {
-        interactiveClient?.close()
-        interactiveClient = null
-        controlClient?.close()
-        controlClient = null
+        val current = connection ?: return
+        connection = null
+        quietly { current.client.removeClientDisconnectListener(current.disconnectListener) }
+        quietly { current.editor?.removeListener(current.editorListener) }
+        quietly { current.client.close() }
+        quietly { current.control.close() }
+    }
+}
+
+/** Runs a call on a face's process that may fail when the process is gone; the failure is only logged. */
+private inline fun quietly(block: () -> Unit) {
+    try {
+        block()
+    } catch (e: Exception) {
+        Log.w(TAG, "Call to the watch face failed", e)
     }
 }
