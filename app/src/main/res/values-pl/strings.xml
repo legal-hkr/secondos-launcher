@@ -4,7 +4,7 @@
 
     <string name="title_apps">Aplikacje</string>
     <string name="msg_no_apps">Brak aplikacji</string>
-    <string name="error_cant_open">Nie można otworzyć</string>
+    <string name="error_cant_open">Błąd</string>
 
     <string name="button_edit">Edytuj</string>
     <string name="title_all_faces">Wszystkie tarcze</string>
@@ -12,7 +12,7 @@
     <string name="label_current_face">Bieżąca</string>
     <string name="label_visible_count">Widoczne: %d</string>
     <string name="label_face_not_working">Nie działa</string>
-    <string name="msg_face_failed">%s – nie działa</string>
+    <string name="msg_face_failed">Tarcza nie działa</string>
 
     <string name="content_description_charging">Ładowanie (%s)</string>
     <string name="content_description_battery_low">Niski poziom baterii</string>

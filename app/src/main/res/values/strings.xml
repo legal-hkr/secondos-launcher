@@ -12,7 +12,7 @@
     <string name="label_current_face">Current</string>
     <string name="label_visible_count">Visible: %d</string>
     <string name="label_face_not_working">Not working</string>
-    <string name="msg_face_failed">%s – not working</string>
+    <string name="msg_face_failed">Face not working</string>
 
     <string name="content_description_charging">Charging (%s)</string>
     <string name="content_description_battery_low">Battery low</string>

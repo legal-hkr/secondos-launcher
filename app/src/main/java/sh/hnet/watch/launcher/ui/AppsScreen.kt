@@ -30,6 +30,7 @@ import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.ButtonDefaults
+import androidx.wear.compose.material3.CurvedTextDefaults
 import androidx.wear.compose.material3.FailureConfirmationDialog
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.MaterialTheme
@@ -98,7 +99,8 @@ fun AppsScreen(
         FailureConfirmationDialog(
             visible = cantOpen,
             onDismissRequest = { cantOpen = false },
-            curvedText = { curvedText(cantOpenText) },
+            // The dialog's own style, within the library's sweep for static content, ended with an ellipsis
+            curvedText = { curvedText(cantOpenText, maxSweepAngle = CurvedTextDefaults.StaticContentMaxSweepAngle, overflow = TextOverflow.Ellipsis) },
         )
     }
 }

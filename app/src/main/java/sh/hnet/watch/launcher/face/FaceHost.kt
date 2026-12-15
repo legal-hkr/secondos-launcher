@@ -69,7 +69,7 @@ sealed interface FaceState {
      * The face can't be hosted: the own face draws, with "<name> – not working" until the picker opens
      * (SPEC §3.2.3).
      */
-    data class Failed(override val face: FaceId.Live, val name: String, val noteVisible: Boolean = true) : FaceState
+    data class Failed(override val face: FaceId.Live, val noteVisible: Boolean = true) : FaceState
 }
 
 /**
@@ -244,8 +244,7 @@ class FaceHost(
     private fun fail(face: FaceId.Live) {
         close()
         setBlank()
-        val name = installedFaces(context).firstOrNull { it.id == face }?.name ?: face.component.packageName
-        _state.value = FaceState.Failed(face, name)
+        _state.value = FaceState.Failed(face)
     }
 
     /** The black wallpaper under the own face; the own face must work even when the wallpapers don't. */

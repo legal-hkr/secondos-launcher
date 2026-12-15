@@ -47,6 +47,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.wear.compose.foundation.CurvedLayout
@@ -156,7 +157,7 @@ fun FaceScreen(
             FaceState.Own -> OwnFace(status)
             is FaceState.Failed -> {
                 OwnFace(status)
-                if (state.noteVisible) FailedNote(state.name)
+                if (state.noteVisible) FailedNote()
             }
         }
         val band = if (state is FaceState.Running) marksBand else MarksBand.TOP
@@ -215,14 +216,24 @@ fun OwnFace(status: WatchStatus, modifier: Modifier = Modifier) {
     }
 }
 
-/** "Modern – not working" curved at the bottom (SPEC §3.2.3). */
+/**
+ * "Face not working" curved at the bottom (SPEC §3.2.3), without the face's name: with it, the arc's end, the part
+ * that matters, was the one cut off. Within its arc, ended with an ellipsis, and above the unread dot.
+ */
 @Composable
-private fun FailedNote(name: String) {
-    val text = stringResource(R.string.msg_face_failed, name)
+private fun FailedNote() {
+    val text = stringResource(R.string.msg_face_failed)
     val color = MaterialTheme.colorScheme.onSurfaceVariant
     val style = MaterialTheme.typography.arcSmall
     CurvedLayout(Modifier.fillMaxSize(), anchor = 90f) {
-        curvedText(text, style = style, color = color, modifier = CurvedModifier.padding(8.dp))
+        curvedText(
+            text,
+            style = style,
+            color = color,
+            maxSweepAngle = FAILED_NOTE_SWEEP,
+            overflow = TextOverflow.Ellipsis,
+            modifier = CurvedModifier.padding(outer = FAILED_NOTE_EDGE, inner = 0.dp, before = 0.dp, after = 0.dp),
+        )
     }
 }
 
@@ -311,3 +322,9 @@ internal fun batteryIcon(level: Int): Int = when {
     level >= 5 -> R.drawable.ic_battery_1_bar
     else -> R.drawable.ic_battery_0_bar
 }
+
+/** The failed face's note: the bottom of the screen has nothing beside it, as the lock screen's message (design: about 110°). */
+private const val FAILED_NOTE_SWEEP = 110f
+
+/** The note's distance from the edge: clear of the unread dot, 6 dp from the edge and 6 dp in size (UnreadDot). */
+private val FAILED_NOTE_EDGE = 14.dp

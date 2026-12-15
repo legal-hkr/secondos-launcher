@@ -36,9 +36,11 @@ import androidx.compose.ui.input.rotary.onPreRotaryScrollEvent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.ui.NavDisplay
 import androidx.wear.compose.material3.AppScaffold
+import androidx.wear.compose.material3.CurvedTextDefaults
 import androidx.wear.compose.material3.FailureConfirmationDialog
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.SwipeToDismissBox
@@ -380,7 +382,8 @@ fun LauncherNav(
             FailureConfirmationDialog(
                 visible = cantOpen,
                 onDismissRequest = { cantOpen = false },
-                curvedText = { curvedText(cantOpenText) },
+                // The dialog's own style, within the library's sweep for static content, ended with an ellipsis
+                curvedText = { curvedText(cantOpenText, maxSweepAngle = CurvedTextDefaults.StaticContentMaxSweepAngle, overflow = TextOverflow.Ellipsis) },
             )
         }
     }

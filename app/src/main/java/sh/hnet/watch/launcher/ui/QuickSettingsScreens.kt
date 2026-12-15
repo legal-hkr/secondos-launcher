@@ -47,6 +47,7 @@ import androidx.wear.compose.foundation.lazy.TransformingLazyColumnScope
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.foundation.padding
+import androidx.wear.compose.foundation.sizeIn
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.CircularProgressIndicator
@@ -87,6 +88,15 @@ private const val ROTARY_STEP_PX = 48f
 private val QS_BUTTON = 48.dp
 private val QS_GAP = 4.dp
 
+/**
+ * The bottom arc's sweep, from what is beside it: at the text's radius the bottom corner buttons begin about 30° from
+ * the vertical, so ±28° keeps a gap. A longer content ends with an ellipsis.
+ */
+private const val QS_ARC_SWEEP = 56f
+
+/** What the battery's icon and its gap take of the arc, at its radius: 14 dp, about 9°. */
+private const val QS_ICON_SWEEP = 9f
+
 /** The quick settings panel (SPEC §3.6.1): 3 × 3 buttons, the battery level before the time. */
 @Composable
 fun QuickSettingsPanel(
@@ -124,11 +134,11 @@ fun QuickSettingsPanel(
         // The battery on its own arc at the bottom, in TimeText's style and edge padding: beside the time, the
         // level with its percent sign made the top arc too long for the gap between the corner buttons
         CurvedLayout(Modifier.fillMaxSize(), anchor = 90f, angularDirection = CurvedDirection.Angular.Reversed) {
-            curvedRow(modifier = CurvedModifier.padding(outer = TimeTextDefaults.ContentPadding.calculateTopPadding(), inner = 0.dp, before = 0.dp, after = 0.dp)) {
+            curvedRow(modifier = CurvedModifier.sizeIn(maxSweepDegrees = QS_ARC_SWEEP).padding(outer = TimeTextDefaults.ContentPadding.calculateTopPadding(), inner = 0.dp, before = 0.dp, after = 0.dp)) {
                 curvedComposable(modifier = CurvedModifier.padding(outer = 0.dp, inner = 0.dp, before = 0.dp, after = 2.dp)) {
                     Icon(painterResource(batteryIcon(status.batteryLevel)), contentDescription = null, modifier = Modifier.size(12.dp), tint = iconColor)
                 }
-                curvedText(level, style = levelStyle)
+                curvedText(level, style = levelStyle, maxSweepAngle = QS_ARC_SWEEP - QS_ICON_SWEEP, overflow = TextOverflow.Ellipsis)
             }
         }
         Column(
