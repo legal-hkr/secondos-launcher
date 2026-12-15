@@ -37,8 +37,11 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.wear.compose.foundation.CurvedDirection
+import androidx.wear.compose.foundation.CurvedLayout
 import androidx.wear.compose.foundation.CurvedModifier
 import androidx.wear.compose.foundation.curvedComposable
+import androidx.wear.compose.foundation.curvedRow
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumnScope
 import androidx.wear.compose.foundation.lazy.items
@@ -60,10 +63,11 @@ import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.SwitchButton
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.TimeText
+import androidx.wear.compose.material3.TimeTextDefaults
+import androidx.wear.compose.material3.curvedText
 import androidx.wear.compose.material3.lazy.TransformationSpec
 import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
-import androidx.wear.compose.material3.timeTextCurvedText
 import java.text.NumberFormat
 import kotlin.math.abs
 import sh.hnet.watch.launcher.R
@@ -98,9 +102,9 @@ fun QuickSettingsPanel(
 ) {
     val haptics = LocalHapticFeedback.current
     val locale = LocalConfiguration.current.locales[0]
-    // The level as a number beside the battery's icon, no percent sign: the arc stays clear of the top row's corner buttons (owner, 15 Dec 2026: "100 %" made it touch them)
-    val level = NumberFormat.getIntegerInstance(locale).format(status.batteryLevel)
+    val level = NumberFormat.getPercentInstance(locale).format(status.batteryLevel / 100.0)
     val iconColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val levelStyle = TimeTextDefaults.timeTextStyle()
     fun toggled(action: () -> Unit) {
         haptics.performHapticFeedback(HapticFeedbackType.Confirm)
         action()
@@ -116,14 +120,16 @@ fun QuickSettingsPanel(
             .focusRequester(focus)
             .focusable(),
     ) {
-        TimeText { time ->
-            curvedComposable(modifier = CurvedModifier.padding(outer = 0.dp, inner = 0.dp, before = 0.dp, after = 2.dp)) {
-                Icon(painterResource(batteryIcon(status.batteryLevel)), contentDescription = null, modifier = Modifier.size(12.dp), tint = iconColor)
+        TimeText()
+        // The battery on its own arc at the bottom, in TimeText's style and edge padding: beside the time, the
+        // level with its percent sign made the top arc too long for the gap between the corner buttons
+        CurvedLayout(Modifier.fillMaxSize(), anchor = 90f, angularDirection = CurvedDirection.Angular.Reversed) {
+            curvedRow(modifier = CurvedModifier.padding(outer = TimeTextDefaults.ContentPadding.calculateTopPadding(), inner = 0.dp, before = 0.dp, after = 0.dp)) {
+                curvedComposable(modifier = CurvedModifier.padding(outer = 0.dp, inner = 0.dp, before = 0.dp, after = 2.dp)) {
+                    Icon(painterResource(batteryIcon(status.batteryLevel)), contentDescription = null, modifier = Modifier.size(12.dp), tint = iconColor)
+                }
+                curvedText(level, style = levelStyle)
             }
-            timeTextCurvedText(level)
-            // A gap between the level and the time, no separator glyph (SPEC §3.6.1)
-            curvedComposable(modifier = CurvedModifier.padding(angular = 4.dp)) { Box(Modifier.size(0.dp)) }
-            timeTextCurvedText(time)
         }
         Column(
             Modifier.align(Alignment.Center),
