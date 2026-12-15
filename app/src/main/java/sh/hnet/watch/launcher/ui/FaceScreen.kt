@@ -11,6 +11,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,6 +32,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
@@ -91,6 +95,9 @@ fun FaceScreen(
 ) {
     val view = LocalView.current
     val haptics = LocalHapticFeedback.current
+    // The face holds the focus while it's on top, so the crown's rotation reaches the launcher (PanelState.onRotary)
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(interactive) { if (interactive) focus.requestFocus() }
     val currentDragStart by rememberUpdatedState(onDragStart)
     val currentDrag by rememberUpdatedState(onDrag)
     val currentDragEnd by rememberUpdatedState(onDragEnd)
@@ -98,6 +105,8 @@ fun FaceScreen(
     Box(
         Modifier
             .fillMaxSize()
+            .focusRequester(focus)
+            .focusable()
             .pointerInput(dragEnabled) {
                 if (!dragEnabled) return@pointerInput
                 // The direction is known only after the touch slop: the first move says which panel opens

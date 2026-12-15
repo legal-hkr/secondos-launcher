@@ -19,6 +19,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -28,8 +29,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.rotary.onPreRotaryScrollEvent
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.ui.NavDisplay
 import androidx.wear.compose.material3.AppScaffold
@@ -139,10 +143,22 @@ fun LauncherNav(
         backStack.add(if (entry.isGroup && group != null) Route.NotificationGroup(group) else Route.Notification(entry.newest.key))
     }
     val appIcon = { packageName: String -> app.apps.packageIcon(packageName) }
+    val haptics = LocalHapticFeedback.current
+    var rotaryHeight by remember { mutableFloatStateOf(1f) }
 
     AppScaffold(containerColor = Color.Transparent, timeText = {}) {
-        BoxWithConstraints(Modifier.fillMaxSize()) {
+        BoxWithConstraints(
+            Modifier
+                .fillMaxSize()
+                // The crown over the face and its panels (PanelState.onRotary); screens above the face scroll by themselves
+                .onPreRotaryScrollEvent { event ->
+                    backStack.size == 1 && panels.onRotary(event.verticalScrollPixels, rotaryHeight, scope, spatial) {
+                        haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                    }
+                },
+        ) {
             val height = constraints.maxHeight.toFloat()
+            rotaryHeight = height
             // The face lies under the navigation, not in it: Wear's SwipeToDismissBox paints its foreground screen's
             // background (black), which would hide the face drawn in the wallpaper layer
             FaceScreen(
@@ -233,6 +249,7 @@ fun LauncherNav(
                             }
                             Panel.NOTIFICATIONS -> NotificationsPanel(
                                 entries = entries,
+                                onAtTop = { panels.listAtTop = it },
                                 appIcon = appIcon,
                                 closeConnection = remember(height, spatial) { panels.closeConnection(scope, height, spatial) },
                                 onOpen = ::openNotification,

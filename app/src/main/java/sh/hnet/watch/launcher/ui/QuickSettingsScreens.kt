@@ -102,7 +102,17 @@ fun QuickSettingsPanel(
         haptics.performHapticFeedback(HapticFeedbackType.Confirm)
         action()
     }
-    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    // The panel takes the focus as it appears, as the notification list does: the crown's rotation goes on
+    // reaching the launcher's handler, which opens and closes the panel (PanelState.onRotary)
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .focusRequester(focus)
+            .focusable(),
+    ) {
         TimeText { time ->
             curvedComposable(modifier = CurvedModifier.padding(outer = 0.dp, inner = 0.dp, before = 0.dp, after = 2.dp)) {
                 Icon(painterResource(batteryIcon(status.batteryLevel)), contentDescription = null, modifier = Modifier.size(12.dp), tint = iconColor)

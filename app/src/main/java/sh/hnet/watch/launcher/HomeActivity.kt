@@ -3,7 +3,6 @@ package sh.hnet.watch.launcher
 import android.content.Intent
 import android.os.Bundle
 import android.os.PowerManager
-import android.util.Log
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.addCallback
@@ -19,8 +18,6 @@ import sh.hnet.watch.launcher.ui.LauncherNav
 import sh.hnet.watch.launcher.ui.LauncherTheme
 import sh.hnet.watch.launcher.ui.PanelState
 import sh.hnet.watch.launcher.ui.Route
-
-private const val TAG = "HomeActivity"
 
 /** The watch's home: the face at the root, the launcher's screens above it (SPEC §3). */
 class HomeActivity : ComponentActivity() {
@@ -67,7 +64,6 @@ class HomeActivity : ComponentActivity() {
             intent.action == ACTION_VOICE_ASSIST -> openPowerMenu()
             intent.getBooleanExtra(EXTRA_TO_FACE, false) -> toFace()
             intent.hasCategory(Intent.CATEGORY_HOME) -> {
-                Log.i(TAG, "Home: focus ${hasWindowFocus()}, flags 0x${Integer.toHexString(intent.flags)}, screens ${backStack.size}, panel ${panels.panel}")
                 // The crown's press arrives as Home (LOGIKA §7). Already on the launcher (focused, not brought
                 // to front from behind another app, as Launcher3 tells it): on the face the app list, elsewhere
                 // the face. From another app: the face.

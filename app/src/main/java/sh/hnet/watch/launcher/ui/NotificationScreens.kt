@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -23,6 +24,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -81,6 +84,8 @@ fun NotificationsPanel(
     entries: List<NotificationEntry>,
     appIcon: (String) -> Drawable?,
     closeConnection: NestedScrollConnection,
+    /** Tells the panel whether the list is at its top (the crown closes it there). */
+    onAtTop: (() -> Boolean) -> Unit,
     onOpen: (NotificationEntry) -> Unit,
     onHide: (Collection<String>) -> Unit,
     onUndo: (Collection<String>) -> Unit,
@@ -101,6 +106,13 @@ fun NotificationsPanel(
         }
     }
     val clearable = entries.filter { it.newest.clearable && !it.newest.ongoing }
+    // The crown scrolls the list: it takes the focus as the panel appears
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    DisposableEffect(state) {
+        onAtTop { !state.canScrollBackward }
+        onDispose { onAtTop { true } }
+    }
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         ScreenScaffold(
             scrollState = state,
@@ -132,7 +144,7 @@ fun NotificationsPanel(
                 }
             },
         ) { padding ->
-            TransformingLazyColumn(state = state, contentPadding = padding, modifier = Modifier.nestedScroll(closeConnection)) {
+            TransformingLazyColumn(state = state, contentPadding = padding, modifier = Modifier.nestedScroll(closeConnection).focusRequester(focus)) {
                 item {
                     ListHeader(modifier = Modifier.transformedHeight(this, spec), transformation = SurfaceTransformation(spec)) {
                         Text(stringResource(R.string.title_notifications))

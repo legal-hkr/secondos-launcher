@@ -12,8 +12,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.unit.Velocity
+import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** The panels over the face (LOGIKA §12): quick settings from the top, notifications from the bottom. */
@@ -21,6 +23,13 @@ enum class Panel { QUICK, NOTIFICATIONS }
 
 /** A release faster than this (px/s, towards opening or closing) decides the panel's side whatever its position. */
 private const val FLING_VELOCITY = 1000f
+
+/** Crown rotation that starts a panel from the face (about one notch), and the pause that settles it. */
+private const val ROTARY_THRESHOLD_PX = 48f
+private const val ROTARY_SETTLE_MS = 150L
+
+/** A pause after which a turn on the face starts counting from zero again. */
+private const val ROTARY_IDLE_MS = 400L
 
 /** Drag samples taken into the release's velocity. */
 private const val VELOCITY_WINDOW_MS = 100L
@@ -61,7 +70,8 @@ class PanelState {
     }
 
     /** The finger lifted: open or closed by the velocity, else by the position. */
-    fun settle(scope: CoroutineScope, spec: AnimationSpec<Float>?) {
+    /** Returns the side it settles to: 1 open, 0 closed. */
+    fun settle(scope: CoroutineScope, spec: AnimationSpec<Float>?): Float {
         // Only the last 100 ms before the release count (a held finger has no velocity); the first sample's move
         // happened before the span starts, so it's left out
         val now = SystemClock.uptimeMillis()
@@ -76,6 +86,47 @@ class PanelState {
             else -> 0f
         }
         animateTo(scope, target, spec)
+        return target
+    }
+
+    /** The notification list is scrolled to its top (set by the notification panel while it's there). */
+    var listAtTop: () -> Boolean = { true }
+
+    private var rotaryTurned = 0f
+    private var rotaryLastAt = 0L
+    private var rotaryJob: Job? = null
+
+    /**
+     * The crown's rotation over the face (owner's decision, 15 Dec 2026): one vertical strip, quick settings above
+     * the face, notifications below. Up opens quick settings and down closes them; down opens notifications and
+     * goes on scrolling their list in the same turn; up scrolls the list back and at its top closes the panel. The
+     * panel follows the rotation as it follows a finger and settles when the crown stops. On the face a panel
+     * starts only after a clear turn (about one notch), so a brush of the crown opens nothing. [pixels] as
+     * Compose reports them: positive is down. False: the event is the list's.
+     */
+    fun onRotary(pixels: Float, height: Float, scope: CoroutineScope, spec: AnimationSpec<Float>?, onOpened: () -> Unit): Boolean {
+        val now = SystemClock.uptimeMillis()
+        if (now - rotaryLastAt > ROTARY_IDLE_MS) rotaryTurned = 0f
+        rotaryLastAt = now
+        val current = panel
+        when {
+            current == null -> {
+                rotaryTurned += pixels
+                if (abs(rotaryTurned) < ROTARY_THRESHOLD_PX) return true
+                start(if (rotaryTurned > 0f) Panel.NOTIFICATIONS else Panel.QUICK)
+                dragBy(-rotaryTurned, height)
+                rotaryTurned = 0f
+            }
+            // Open: down, and up while the list isn't at its top, scroll the list
+            current == Panel.NOTIFICATIONS && progress >= 1f && (pixels > 0f || !listAtTop()) -> return false
+            else -> dragBy(-pixels, height)
+        }
+        rotaryJob?.cancel()
+        rotaryJob = scope.launch {
+            delay(ROTARY_SETTLE_MS)
+            if (settle(scope, spec) == 1f) onOpened()
+        }
+        return true
     }
 
     fun close(scope: CoroutineScope, spec: AnimationSpec<Float>?) = animateTo(scope, 0f, spec)
