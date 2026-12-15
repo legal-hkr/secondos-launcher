@@ -53,6 +53,13 @@ class AppRepository(private val context: Context, private val profile: DevicePro
 
     fun icon(app: AppEntry): Drawable? = activityInfo(app)?.getIcon(context.resources.displayMetrics.densityDpi)
 
+    /** An app's icon by its package (notifications), or null when it isn't there. */
+    fun packageIcon(packageName: String): Drawable? = try {
+        context.packageManager.getApplicationIcon(packageName)
+    } catch (e: Exception) {
+        null
+    }
+
     /** Opens the app; false when it can't be opened (removed meanwhile, disabled). */
     fun open(app: AppEntry, options: Bundle?): Boolean = try {
         launcherApps.startMainActivity(app.component, app.user, null, options)

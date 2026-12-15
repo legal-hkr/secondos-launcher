@@ -1,0 +1,259 @@
+package sh.hnet.watch.launcher.notifications
+
+import android.app.Notification
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.ComponentName
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.drawable.Icon
+import android.os.Bundle
+import android.os.SystemClock
+import android.service.notification.NotificationListenerService
+import android.service.notification.StatusBarNotification
+import android.util.Log
+import androidx.core.app.NotificationCompat
+import androidx.core.os.BundleCompat
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import sh.hnet.watch.launcher.LauncherApplication
+
+private const val TAG = "Notifications"
+
+/** A notification's action as a button (SPEC §3.7.3). */
+data class NotificationAction(val title: String, val icon: Icon?, val intent: PendingIntent)
+
+/** A notification as the list and its screen show it (LOGIKA §15). */
+data class NotificationItem(
+    val key: String,
+    /** Android's group (setGroup) of the app, or null. */
+    val groupKey: String?,
+    val packageName: String,
+    val appName: String,
+    val time: Long,
+    val title: String,
+    /** The short text (up to two lines in the list). */
+    val text: String,
+    /** The whole text: the big text or the messages, in full. */
+    val fullText: String,
+    val ongoing: Boolean,
+    val clearable: Boolean,
+    val actions: List<NotificationAction>,
+    val contentIntent: PendingIntent?,
+    /** Opening it removes it (FLAG_AUTO_CANCEL), as SystemUI does on a tap. */
+    val autoCancel: Boolean,
+    val hasPicture: Boolean,
+)
+
+/** A row of the list: one notification, or a group shown as its newest notification with the count. */
+data class NotificationEntry(val newest: NotificationItem, val count: Int, val keys: List<String>) {
+    val isGroup get() = count > 1
+}
+
+/**
+ * The watch's notifications (LOGIKA §15–§17): kept by the launcher's notification listener, grouped and ordered
+ * for the list (ongoing first, then newest first), and the new ones that may peek.
+ */
+class Notifications(private val context: Context) {
+    private val _items = MutableStateFlow<List<NotificationItem>>(emptyList())
+    val items: StateFlow<List<NotificationItem>> = _items.asStateFlow()
+
+    private val _unread = MutableStateFlow(false)
+    /** A notification arrived since the list was last opened (the face's dot, SPEC §3.7.8). */
+    val unread: StateFlow<Boolean> = _unread.asStateFlow()
+
+    private val _peeks = MutableSharedFlow<Peek>(extraBufferCapacity = 4)
+    /** New notifications that may peek over the face (LOGIKA §17). */
+    val peeks: SharedFlow<Peek> = _peeks.asSharedFlow()
+
+    /** A new notification that may peek, and when it came (a wrist raise within 10 s shows it). */
+    data class Peek(val item: NotificationItem, val at: Long)
+
+    private var listener: NotificationListenerService? = null
+
+    /** Keys hidden while their undo runs (SPEC §3.7.2, §3.7.4). */
+    private val pendingDismissals = mutableSetOf<String>()
+
+    /** Keys canceled but not yet gone: cancelNotification is asynchronous, they stay hidden until removed. */
+    private val canceled = mutableSetOf<String>()
+
+    /** The summary notification of each group (groupKey to key): dismissing a group takes its summary too. */
+    private var summaries = emptyMap<String, String>()
+
+    internal fun onConnected(service: NotificationListenerService) {
+        listener = service
+        reload()
+    }
+
+    internal fun onDisconnected() {
+        listener = null
+        _items.value = emptyList()
+    }
+
+    internal fun onPosted(sbn: StatusBarNotification) {
+        // Posted again after a cancel: it's back
+        canceled -= sbn.key
+        val known = _items.value.any { it.key == sbn.key }
+        reload()
+        if (known || sbn.packageName == context.packageName) return
+        val item = _items.value.firstOrNull { it.key == sbn.key } ?: return
+        if (item.ongoing) return
+        _unread.value = true
+        val service = listener ?: return
+        val ranking = NotificationListenerService.Ranking()
+        val ranked = service.currentRanking.getRanking(sbn.key, ranking)
+        val dnd = service.currentInterruptionFilter.let { it != NotificationListenerService.INTERRUPTION_FILTER_ALL && it != NotificationListenerService.INTERRUPTION_FILTER_UNKNOWN }
+        // No peek: Do not disturb, low importance and below (SPEC §3.7.6)
+        if (!dnd && ranked && ranking.importance > NotificationManager.IMPORTANCE_LOW) {
+            _peeks.tryEmit(Peek(item, SystemClock.elapsedRealtime()))
+        }
+    }
+
+    internal fun onRemoved(sbn: StatusBarNotification) {
+        canceled -= sbn.key
+        reload()
+    }
+
+    internal fun onChanged() = reload()
+
+    /** The list was opened: the face's dot goes. */
+    fun markRead() {
+        _unread.value = false
+    }
+
+    /** Hides a notification until [commitDismiss] or [undoDismiss] (the undo time, SPEC §3.7.2). */
+    fun hide(keys: Collection<String>) {
+        pendingDismissals += keys
+        reload()
+    }
+
+    fun undoDismiss(keys: Collection<String>) {
+        pendingDismissals -= keys.toSet()
+        reload()
+    }
+
+    fun commitDismiss(keys: Collection<String>) {
+        val service = listener
+        keys.forEach { key ->
+            pendingDismissals -= key
+            canceled += key
+            try {
+                service?.cancelNotification(key)
+            } catch (e: Exception) {
+                Log.w(TAG, "Not dismissed", e)
+            }
+        }
+        reload()
+    }
+
+    /** Do not disturb on (priority only) or off, through the listener (LOGIKA §13). */
+    fun setDoNotDisturb(enabled: Boolean) {
+        listener?.requestInterruptionFilter(
+            if (enabled) NotificationListenerService.INTERRUPTION_FILTER_PRIORITY else NotificationListenerService.INTERRUPTION_FILTER_ALL,
+        )
+    }
+
+    /** Runs a notification's intent (content or action); false when it was canceled meanwhile. */
+    fun send(intent: PendingIntent): Boolean = try {
+        intent.send()
+        true
+    } catch (e: PendingIntent.CanceledException) {
+        false
+    }
+
+    /** The list's rows: groups of two or more as one row (Android's groups, SPEC §3.7.1), ongoing first. */
+    fun entries(items: List<NotificationItem>): List<NotificationEntry> {
+        val (grouped, single) = items.partition { it.groupKey != null && items.count { o -> o.groupKey == it.groupKey } > 1 }
+        val groups = grouped.groupBy { it.groupKey }.values.map { group ->
+            NotificationEntry(group.maxBy { it.time }, group.size, group.filter { it.clearable }.map { it.key } + summaryOf(group.first()))
+        }
+        return (groups + single.map { NotificationEntry(it, 1, listOf(it.key) + summaryOf(it)) })
+            .sortedWith(compareByDescending<NotificationEntry> { it.newest.ongoing }.thenByDescending { it.newest.time })
+    }
+
+    /** The group's summary key, to dismiss with the group's notifications. */
+    private fun summaryOf(item: NotificationItem): List<String> = item.groupKey?.let { summaries[it] }?.let { listOf(it) } ?: emptyList()
+
+    /** The big picture of a notification, only for its own screen (memory, LOGIKA §15). */
+    fun picture(key: String): Bitmap? {
+        val sbn = listener?.activeNotifications?.firstOrNull { it.key == key } ?: return null
+        return BundleCompat.getParcelable(sbn.notification.extras, Notification.EXTRA_PICTURE, Bitmap::class.java)
+    }
+
+    private fun reload() {
+        val service = listener ?: return
+        val active = try {
+            service.activeNotifications.orEmpty()
+        } catch (e: Exception) {
+            Log.w(TAG, "No notifications", e)
+            return
+        }
+        val ranking = service.currentRanking
+        summaries = active.filter { it.notification.isGroupSummaryOf() }.associate { it.groupKey to it.key }
+        _items.value = active
+            .filter { it.key !in pendingDismissals && it.key !in canceled }
+            // The launcher's own notifications aren't listed (LOGIKA §15)
+            .filter { it.packageName != context.packageName }
+            .filter { !it.notification.isGroupSummaryOf() }
+            .filter { sbn ->
+                val r = NotificationListenerService.Ranking()
+                !ranking.getRanking(sbn.key, r) || r.importance > NotificationManager.IMPORTANCE_MIN
+            }
+            .map { toItem(it) }
+    }
+
+    private fun Notification.isGroupSummaryOf(): Boolean = flags and Notification.FLAG_GROUP_SUMMARY != 0
+
+    private fun toItem(sbn: StatusBarNotification): NotificationItem {
+        val n = sbn.notification
+        val extras: Bundle = n.extras
+        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
+        val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
+        val big = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
+        val messages = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(n)?.messages
+            ?.joinToString("\n") { m -> listOfNotNull(m.person?.name?.toString(), m.text?.toString()).joinToString(": ") }
+        val pm = context.packageManager
+        val appName = try {
+            pm.getApplicationLabel(pm.getApplicationInfo(sbn.packageName, 0)).toString()
+        } catch (e: Exception) {
+            sbn.packageName
+        }
+        return NotificationItem(
+            key = sbn.key,
+            groupKey = if (sbn.isGroup && n.group != null) sbn.groupKey else null,
+            packageName = sbn.packageName,
+            appName = appName,
+            time = n.`when`.takeIf { it > 0 } ?: sbn.postTime,
+            title = title,
+            text = text,
+            fullText = messages?.takeIf { it.isNotBlank() } ?: big ?: text,
+            ongoing = n.flags and Notification.FLAG_ONGOING_EVENT != 0 || n.flags and Notification.FLAG_NO_CLEAR != 0,
+            clearable = sbn.isClearable,
+            // Replying isn't there yet: actions with a RemoteInput stay hidden (SPEC §3.7.3)
+            actions = n.actions.orEmpty().filter { it.remoteInputs.isNullOrEmpty() && it.actionIntent != null }
+                .map { NotificationAction(it.title?.toString().orEmpty(), it.getIcon(), it.actionIntent) },
+            contentIntent = n.contentIntent,
+            autoCancel = n.flags and Notification.FLAG_AUTO_CANCEL != 0,
+            hasPicture = extras.containsKey(Notification.EXTRA_PICTURE),
+        )
+    }
+
+    companion object {
+        fun listenerComponent(context: Context) = ComponentName(context, LauncherNotificationListener::class.java)
+    }
+}
+
+/** The launcher's notification listener: hands everything to [Notifications]. */
+class LauncherNotificationListener : NotificationListenerService() {
+    private val notifications get() = (application as LauncherApplication).notifications
+
+    override fun onListenerConnected() = notifications.onConnected(this)
+    override fun onListenerDisconnected() = notifications.onDisconnected()
+    override fun onNotificationPosted(sbn: StatusBarNotification) = notifications.onPosted(sbn)
+    override fun onNotificationRemoved(sbn: StatusBarNotification) = notifications.onRemoved(sbn)
+    override fun onNotificationRankingUpdate(rankingMap: RankingMap) = notifications.onChanged()
+}

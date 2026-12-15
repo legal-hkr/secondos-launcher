@@ -15,10 +15,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.plus
 import sh.hnet.watch.launcher.apps.AppRepository
 import sh.hnet.watch.launcher.device.DeviceProfile
+import sh.hnet.watch.launcher.device.PowerActions
 import sh.hnet.watch.launcher.device.WakeController
 import sh.hnet.watch.launcher.device.WakeTarget
 import sh.hnet.watch.launcher.device.disableSystemBars
 import sh.hnet.watch.launcher.face.FaceHost
+import sh.hnet.watch.launcher.notifications.Notifications
+import sh.hnet.watch.launcher.quick.QuickSettings
 import sh.hnet.watch.launcher.settings.LauncherSettings
 import sh.hnet.watch.launcher.status.StatusRepository
 
@@ -41,6 +44,12 @@ class LauncherApplication : Application() {
         private set
     lateinit var wake: WakeController
         private set
+    lateinit var quick: QuickSettings
+        private set
+    lateinit var notifications: Notifications
+        private set
+    lateinit var power: PowerActions
+        private set
 
     /** The home activity is in front (resumed, or was when the screen went off). */
     @Volatile
@@ -55,6 +64,9 @@ class LauncherApplication : Application() {
         status = StatusRepository(this).also { it.start() }
         apps = AppRepository(this, profile).also { it.start() }
         wake = WakeController(this, profile).also { it.start() }
+        quick = QuickSettings(this).also { it.start() }
+        notifications = Notifications(this)
+        power = PowerActions(this)
         // The process may start before the storage is unlocked (the black wallpaper is direct boot aware): the
         // launcher's settings live in credential-protected storage, so the face host starts once it's unlocked
         if (getSystemService(UserManager::class.java).isUserUnlocked) {

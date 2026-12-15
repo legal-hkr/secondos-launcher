@@ -12,6 +12,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,11 +20,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,6 +38,8 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
@@ -71,16 +76,55 @@ fun FaceScreen(
     status: WatchStatus,
     marksBand: MarksBand,
     chargingRingVisible: Boolean,
-    /** The face is on top (no screen over it): it takes touches. */
+    /** The face is on top (no screen over it): it takes taps and long presses. */
     interactive: Boolean,
+    /** No screen above the face: a drag on it opens a panel. Not keyed on the panel itself, so the drag that
+     *  opens one goes on following the finger (the panel appears above it mid-gesture). */
+    dragEnabled: Boolean,
+    /** Unread notifications: the dot (SPEC §3.2.2). */
+    unread: Boolean,
     onLongPress: () -> Unit,
+    /** A vertical drag starts on the face: down opens quick settings, up notifications (SPEC §3.1). */
+    onDragStart: (down: Boolean) -> Unit,
+    onDrag: (dy: Float) -> Unit,
+    onDragEnd: () -> Unit,
 ) {
     val view = LocalView.current
     val haptics = LocalHapticFeedback.current
+    val currentDragStart by rememberUpdatedState(onDragStart)
+    val currentDrag by rememberUpdatedState(onDrag)
+    val currentDragEnd by rememberUpdatedState(onDragEnd)
     val wallpaperManager = WallpaperManager.getInstance(LocalContext.current)
     Box(
         Modifier
             .fillMaxSize()
+            .pointerInput(dragEnabled) {
+                if (!dragEnabled) return@pointerInput
+                // The direction is known only after the touch slop: the first move says which panel opens
+                var started = false
+                try {
+                    detectVerticalDragGestures(
+                        onDragEnd = {
+                            started = false
+                            currentDragEnd()
+                        },
+                        onDragCancel = {
+                            started = false
+                            currentDragEnd()
+                        },
+                    ) { change, dy ->
+                        change.consume()
+                        if (!started) {
+                            started = true
+                            currentDragStart(dy > 0)
+                        }
+                        currentDrag(dy)
+                    }
+                } finally {
+                    // Cancelled from outside (the key changed): the panel settles rather than stays half-open
+                    if (started) currentDragEnd()
+                }
+            }
             .pointerInput(interactive) {
                 if (!interactive) return@pointerInput
                 detectTapGestures(
@@ -106,7 +150,9 @@ fun FaceScreen(
                 if (state.noteVisible) FailedNote(state.name)
             }
         }
-        StatusMarks(status, if (state is FaceState.Running) marksBand else MarksBand.TOP)
+        val band = if (state is FaceState.Running) marksBand else MarksBand.TOP
+        StatusMarks(status, band)
+        if (unread) UnreadDot(if (band == MarksBand.TOP) MarksBand.BOTTOM else MarksBand.TOP)
         ChargingRing(chargingRingVisible, status.batteryLevel)
     }
 }
@@ -212,6 +258,21 @@ private enum class Mark(@param:DrawableRes val icon: Int, val description: Int) 
     BatterySaver(R.drawable.ic_energy_savings_leaf, R.string.content_description_battery_saver),
 }
 
+/** A 6 dp dot in primary, its center 9 dp from the edge, opposite the marks (SPEC §3.2.2). */
+@Composable
+private fun UnreadDot(band: MarksBand) {
+    val description = stringResource(R.string.content_description_unread)
+    Box(Modifier.fillMaxSize().padding(vertical = 6.dp)) {
+        Box(
+            Modifier
+                .align(if (band == MarksBand.TOP) Alignment.TopCenter else Alignment.BottomCenter)
+                .size(6.dp)
+                .background(MaterialTheme.colorScheme.primary, CircleShape)
+                .semantics { contentDescription = description },
+        )
+    }
+}
+
 /** The charging ring over the face for 3 s after the charger is connected (SPEC §3.2.4). */
 @Composable
 private fun ChargingRing(visible: Boolean, level: Int) {
@@ -231,7 +292,7 @@ private fun ChargingRing(visible: Boolean, level: Int) {
 private fun percent(level: Int, locale: Locale): String = NumberFormat.getPercentInstance(locale).format(level / 100.0)
 
 @DrawableRes
-private fun batteryIcon(level: Int): Int = when {
+internal fun batteryIcon(level: Int): Int = when {
     level >= 95 -> R.drawable.ic_battery_full
     level >= 80 -> R.drawable.ic_battery_6_bar
     level >= 65 -> R.drawable.ic_battery_5_bar
