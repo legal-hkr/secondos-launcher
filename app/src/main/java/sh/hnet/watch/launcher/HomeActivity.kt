@@ -2,7 +2,6 @@ package sh.hnet.watch.launcher
 
 import android.content.Intent
 import android.os.Bundle
-import android.os.PowerManager
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.addCallback
@@ -32,7 +31,6 @@ class HomeActivity : ComponentActivity() {
                 LauncherNav(
                     backStack = backStack,
                     panels = panels,
-                    onEditFace = { face -> startActivity(app.faceHost.editIntent(face)) },
                 )
             }
         }
@@ -80,8 +78,7 @@ class HomeActivity : ComponentActivity() {
 
     override fun onPause() {
         super.onPause()
-        // Paused by the screen going off, the home is still what the watch shows when it wakes
-        if (getSystemService(PowerManager::class.java).isInteractive) app.homeInFront = false
+        app.homeInFront = false
     }
 
     private fun toFace() {

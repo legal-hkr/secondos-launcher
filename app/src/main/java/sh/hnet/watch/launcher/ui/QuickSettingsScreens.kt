@@ -93,6 +93,8 @@ fun QuickSettingsPanel(
     onDoNotDisturb: (Boolean) -> Unit,
     onOpen: (Route) -> Unit,
     onSettings: () -> Unit,
+    /** Nothing is above the panel: it holds the focus for the crown (again after a screen opened from it). */
+    onTop: Boolean,
 ) {
     val haptics = LocalHapticFeedback.current
     val locale = LocalConfiguration.current.locales[0]
@@ -105,7 +107,7 @@ fun QuickSettingsPanel(
     // The panel takes the focus as it appears, as the notification list does: the crown's rotation goes on
     // reaching the launcher's handler, which opens and closes the panel (PanelState.onRotary)
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
+    LaunchedEffect(onTop) { if (onTop) focus.requestFocus() }
     Box(
         Modifier
             .fillMaxSize()

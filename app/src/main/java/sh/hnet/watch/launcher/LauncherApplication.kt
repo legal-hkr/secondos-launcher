@@ -1,5 +1,6 @@
 package sh.hnet.watch.launcher
 
+import android.app.ActivityManager
 import android.app.Application
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -51,7 +52,18 @@ class LauncherApplication : Application() {
     lateinit var power: PowerActions
         private set
 
-    /** The home activity is in front (resumed, or was when the screen went off). */
+    /** The app in front when the screen went off. */
+    private var topAtSleep: String? = null
+
+    /** The package of the task in front (getRunningTasks: deprecated for apps, a system app sees every task). */
+    @Suppress("DEPRECATION")
+    private fun topPackage(): String? = try {
+        getSystemService(ActivityManager::class.java).getRunningTasks(1).firstOrNull()?.topActivity?.packageName
+    } catch (e: Exception) {
+        null
+    }
+
+    /** The home activity is in front (resumed). */
     @Volatile
     var homeInFront = false
 
@@ -69,28 +81,37 @@ class LauncherApplication : Application() {
         power = PowerActions(this)
         // The process may start before the storage is unlocked (the black wallpaper is direct boot aware): the
         // launcher's settings live in credential-protected storage, so the face host starts once it's unlocked
-        if (getSystemService(UserManager::class.java).isUserUnlocked) {
-            faceHost.start()
-        } else {
-            ContextCompat.registerReceiver(this, object : BroadcastReceiver() {
-                override fun onReceive(context: Context, intent: Intent) {
-                    unregisterReceiver(this)
-                    faceHost.start()
-                }
-            }, IntentFilter(Intent.ACTION_USER_UNLOCKED), ContextCompat.RECEIVER_NOT_EXPORTED)
+        // Listening first, then checking: an unlock in between is not missed (start() runs once)
+        val unlocked = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                unregisterReceiver(this)
+                faceHost.start()
+            }
         }
+        ContextCompat.registerReceiver(this, unlocked, IntentFilter(Intent.ACTION_USER_UNLOCKED), ContextCompat.RECEIVER_NOT_EXPORTED)
+        if (getSystemService(UserManager::class.java).isUserUnlocked) faceHost.start()
         scope.launch {
             // Waking after 30 s or more over another app: back to the face (SPEC §3.8)
             wake.wakes.collect { target ->
-                if (target == WakeTarget.FACE && !homeInFront) {
-                    startActivity(
-                        Intent(this@LauncherApplication, HomeActivity::class.java)
-                            // The screen is just coming on: no closing animation of the app left
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
-                            .putExtra(HomeActivity.EXTRA_TO_FACE, true),
-                    )
+                // Only over the app the user left: an app that turned the screen on itself (an alarm, a call) or
+                // came up while it was off stays in front
+                val top = topPackage()
+                if (target == WakeTarget.FACE && top != packageName && top == topAtSleep) {
+                    try {
+                        startActivity(
+                            Intent(this@LauncherApplication, HomeActivity::class.java)
+                                // The screen is just coming on: no closing animation of the app left
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                                .putExtra(HomeActivity.EXTRA_TO_FACE, true),
+                        )
+                    } catch (e: Exception) {
+                        Log.w("Launcher", "Face not brought back", e)
+                    }
                 }
             }
+        }
+        scope.launch {
+            wake.screenOn.collect { on -> if (!on) topAtSleep = topPackage() }
         }
     }
 

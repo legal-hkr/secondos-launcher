@@ -109,6 +109,7 @@ class PanelState {
         if (now - rotaryLastAt > ROTARY_IDLE_MS) rotaryTurned = 0f
         rotaryLastAt = now
         val current = panel
+        val wasOpen = progress >= 1f
         when {
             current == null -> {
                 rotaryTurned += pixels
@@ -124,7 +125,8 @@ class PanelState {
         rotaryJob?.cancel()
         rotaryJob = scope.launch {
             delay(ROTARY_SETTLE_MS)
-            if (settle(scope, spec) == 1f) onOpened()
+            // The tap of opening, once: not again for turns on a panel already open
+            if (settle(scope, spec) == 1f && !wasOpen) onOpened()
         }
         return true
     }

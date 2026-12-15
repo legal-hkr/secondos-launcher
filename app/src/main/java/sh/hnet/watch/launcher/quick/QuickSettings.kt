@@ -151,8 +151,9 @@ class QuickSettings(private val context: Context) {
                     NetworkInfo.DetailedState.CONNECTED -> RadioState.CONNECTED
                     NetworkInfo.DetailedState.CONNECTING, NetworkInfo.DetailedState.AUTHENTICATING,
                     NetworkInfo.DetailedState.OBTAINING_IPADDR -> RadioState.TURNING_ON
-                    // Connecting ended without a connection: "Connecting…" goes
-                    NetworkInfo.DetailedState.FAILED, NetworkInfo.DetailedState.DISCONNECTED, NetworkInfo.DetailedState.BLOCKED -> {
+                    // Connecting failed: "Connecting…" goes (a disconnection alone may be the old network's, on the
+                    // way to the new one)
+                    NetworkInfo.DetailedState.FAILED, NetworkInfo.DetailedState.BLOCKED -> {
                         connectingSsid = null
                         RadioState.ON
                     }

@@ -89,7 +89,9 @@ class Notifications(private val context: Context) {
         reload()
     }
 
-    internal fun onDisconnected() {
+    internal fun onDisconnected(service: NotificationListenerService) {
+        // An old instance going after a new one connected changes nothing
+        if (listener !== service) return
         listener = null
         _items.value = emptyList()
     }
@@ -140,9 +142,11 @@ class Notifications(private val context: Context) {
         val service = listener
         keys.forEach { key ->
             pendingDismissals -= key
-            canceled += key
+            if (service == null) return@forEach
             try {
-                service?.cancelNotification(key)
+                service.cancelNotification(key)
+                // Hidden until the system confirms (the cancel is asynchronous)
+                canceled += key
             } catch (e: Exception) {
                 Log.w(TAG, "Not dismissed", e)
             }
@@ -252,7 +256,7 @@ class LauncherNotificationListener : NotificationListenerService() {
     private val notifications get() = (application as LauncherApplication).notifications
 
     override fun onListenerConnected() = notifications.onConnected(this)
-    override fun onListenerDisconnected() = notifications.onDisconnected()
+    override fun onListenerDisconnected() = notifications.onDisconnected(this)
     override fun onNotificationPosted(sbn: StatusBarNotification) = notifications.onPosted(sbn)
     override fun onNotificationRemoved(sbn: StatusBarNotification) = notifications.onRemoved(sbn)
     override fun onNotificationRankingUpdate(rankingMap: RankingMap) = notifications.onChanged()

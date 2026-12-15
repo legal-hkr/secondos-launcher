@@ -1,5 +1,6 @@
 package sh.hnet.watch.launcher.ui
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Bitmap
 import android.os.SystemClock
@@ -34,11 +35,14 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.rotary.onPreRotaryScrollEvent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.ui.NavDisplay
 import androidx.wear.compose.material3.AppScaffold
+import androidx.wear.compose.material3.FailureConfirmationDialog
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.SwipeToDismissBox
+import androidx.wear.compose.material3.curvedText
 import androidx.wear.compose.navigation3.rememberSwipeDismissableSceneStrategy
 import java.text.Collator
 import kotlinx.coroutines.Dispatchers
@@ -46,6 +50,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import sh.hnet.watch.launcher.LauncherApplication
+import sh.hnet.watch.launcher.R
 import sh.hnet.watch.launcher.face.FaceId
 import sh.hnet.watch.launcher.face.FaceState
 import sh.hnet.watch.launcher.face.installedFaces
@@ -77,7 +82,6 @@ private const val PEEK_AFTER_WAKE_MS = 10_000L
 fun LauncherNav(
     backStack: SnapshotStateList<Route>,
     panels: PanelState,
-    onEditFace: (FaceId.Live) -> Unit,
 ) {
     val context = LocalContext.current
     val app = context.applicationContext as LauncherApplication
@@ -129,8 +133,10 @@ fun LauncherNav(
             peek = null
         }
     }
-    LaunchedEffect(panels.panel) {
-        if (panels.panel == Panel.NOTIFICATIONS) app.notifications.markRead()
+    // The dot goes when the list is open, not when a drag only started to open it (SPEC §3.7.8)
+    val listOpen = panels.panel == Panel.NOTIFICATIONS && panels.progress >= 1f
+    LaunchedEffect(listOpen) {
+        if (listOpen) app.notifications.markRead()
     }
 
     val failed = (faceState as? FaceState.Failed)?.face
@@ -144,6 +150,15 @@ fun LauncherNav(
     }
     val appIcon = { packageName: String -> app.apps.packageIcon(packageName) }
     val haptics = LocalHapticFeedback.current
+    var cantOpen by remember { mutableStateOf(false) }
+    val cantOpenText = stringResource(R.string.error_cant_open)
+    /** Starts an activity; false when there is none to start (the persistent process must not crash on it). */
+    fun tryStart(intent: Intent): Boolean = try {
+        context.startActivity(intent)
+        true
+    } catch (e: ActivityNotFoundException) {
+        false
+    }
     var rotaryHeight by remember { mutableFloatStateOf(1f) }
 
     AppScaffold(containerColor = Color.Transparent, timeText = {}) {
@@ -242,14 +257,14 @@ fun LauncherNav(
                                     quick = app.quick,
                                     onDoNotDisturb = app.notifications::setDoNotDisturb,
                                     onOpen = { backStack.add(it) },
-                                    onSettings = {
-                                        context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                                    },
+                                    onSettings = { if (!tryStart(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))) cantOpen = true },
+                                    onTop = backStack.size == 1,
                                 )
                             }
                             Panel.NOTIFICATIONS -> NotificationsPanel(
                                 entries = entries,
                                 onAtTop = { panels.listAtTop = it },
+                                onTop = backStack.size == 1,
                                 appIcon = appIcon,
                                 closeConnection = remember(height, spatial) { panels.closeConnection(scope, height, spatial) },
                                 onOpen = ::openNotification,
@@ -289,7 +304,7 @@ fun LauncherNav(
                                 app.faceHost.select(face)
                                 backStack.retainAll(listOf(Route.Face))
                             },
-                            onEdit = onEditFace,
+                            onEdit = { face -> if (!tryStart(app.faceHost.editIntent(face))) cantOpen = true },
                             onAllFaces = { backStack.add(Route.AllFaces) },
                             reducedMotion = reducedMotion,
                         )
@@ -361,6 +376,11 @@ fun LauncherNav(
                         }
                     }
                 },
+            )
+            FailureConfirmationDialog(
+                visible = cantOpen,
+                onDismissRequest = { cantOpen = false },
+                curvedText = { curvedText(cantOpenText) },
             )
         }
     }

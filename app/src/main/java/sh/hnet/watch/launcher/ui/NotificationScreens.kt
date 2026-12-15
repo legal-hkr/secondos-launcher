@@ -6,6 +6,7 @@ import android.graphics.drawable.Drawable
 import android.text.format.DateUtils
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -86,6 +87,8 @@ fun NotificationsPanel(
     closeConnection: NestedScrollConnection,
     /** Tells the panel whether the list is at its top (the crown closes it there). */
     onAtTop: (() -> Boolean) -> Unit,
+    /** Nothing is above the panel: the list holds the focus for the crown (again after a screen opened from it). */
+    onTop: Boolean,
     onOpen: (NotificationEntry) -> Unit,
     onHide: (Collection<String>) -> Unit,
     onUndo: (Collection<String>) -> Unit,
@@ -108,7 +111,7 @@ fun NotificationsPanel(
     val clearable = entries.filter { it.newest.clearable && !it.newest.ongoing }
     // The crown scrolls the list: it takes the focus as the panel appears
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
+    LaunchedEffect(onTop) { if (onTop) focus.requestFocus() }
     DisposableEffect(state) {
         onAtTop { !state.canScrollBackward }
         onDispose { onAtTop { true } }
@@ -273,7 +276,17 @@ fun NotificationScreen(
                 }
                 item { Text(item.title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.transformedHeight(this, spec)) }
                 if (item.fullText.isNotEmpty()) {
-                    item { Text(item.fullText, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.transformedHeight(this, spec)) }
+                    item {
+                        // A tap on the text runs the content intent too (Android's standard, SPEC §3.7.3)
+                        val content = item.contentIntent
+                        Text(
+                            item.fullText,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier
+                                .transformedHeight(this, spec)
+                                .then(if (content != null) Modifier.clickable { onAction(content, true) } else Modifier),
+                        )
+                    }
                 }
                 image?.let { bitmap ->
                     item {

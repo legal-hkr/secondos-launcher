@@ -4,6 +4,7 @@ import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Context
 import android.graphics.Bitmap
+import android.os.SystemClock
 import android.util.Log
 import androidx.wear.watchface.RenderParameters
 import androidx.wear.watchface.client.DeviceConfig
@@ -21,6 +22,7 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -29,7 +31,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import sh.hnet.watch.launcher.device.DeviceProfile
@@ -103,6 +104,9 @@ class FaceHost(
 
     private var connection: Connection? = null
 
+    /** The client being hosted, set before its disconnect listener is added (which may call back at once). */
+    private var liveClient: InteractiveWatchFaceClient? = null
+
     /** Hosts the face chosen last (or the profile's default) once, at the launcher's start. */
     fun start() {
         if (job != null) return
@@ -143,6 +147,10 @@ class FaceHost(
                     connection = connect(face)
                     _state.value = FaceState.Running(face)
                     Log.i(TAG, "Watch face hosted: ${face.component.flattenToShortString()}")
+                } catch (e: TimeoutCancellationException) {
+                    // The engine didn't take the instance in time: a failure, not a cancellation (SPEC §3.2.3)
+                    Log.e(TAG, "Watch face not hosted in time: ${face.component.flattenToShortString()}", e)
+                    fail(face)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -195,11 +203,12 @@ class FaceHost(
         val disconnectListener = object : InteractiveWatchFaceClient.ClientDisconnectListener {
             override fun onClientDisconnected(disconnectReason: Int) {
                 // Only the current connection's face counts, not one closed meanwhile
-                if (connection?.client !== client) return
+                if (liveClient !== client) return
                 Log.w(TAG, "Watch face disconnected ($disconnectReason): ${face.component.flattenToShortString()}")
                 onCrash(face)
             }
         }
+        liveClient = client
         client.addClientDisconnectListener(disconnectListener, context.mainExecutor)
         // The face's editor commits its style here; the host keeps it (LauncherSettings.faceStyle)
         val editorListener = object : EditorListener {
@@ -217,7 +226,7 @@ class FaceHost(
     }
 
     private fun onCrash(face: FaceId.Live) {
-        val now = System.currentTimeMillis()
+        val now = SystemClock.elapsedRealtime()
         val again = now - lastCrashAt < CRASH_WINDOW_MS
         lastCrashAt = now
         job?.cancel()
@@ -248,16 +257,16 @@ class FaceHost(
     /** The current face drawn now, for the picker's entrance (SPEC §3.4, LOGIKA §5); null when it isn't running. */
     suspend fun renderCurrent(): Bitmap? {
         val client = connection?.client ?: return null
-        return withContext(Dispatchers.IO) {
-            withTimeoutOrNull(RENDER_MS) {
-                try {
-                    client.renderWatchFaceToBitmap(RenderParameters.DEFAULT_INTERACTIVE, Instant.now(), null, null)
-                } catch (e: Exception) {
-                    Log.w(TAG, "Watch face not rendered", e)
-                    null
-                }
+        // A blocking binder call: it runs apart, and a face that hangs only costs the picker its entrance image
+        val rendering = scope.async(Dispatchers.IO) {
+            try {
+                client.renderWatchFaceToBitmap(RenderParameters.DEFAULT_INTERACTIVE, Instant.now(), null, null)
+            } catch (e: Exception) {
+                Log.w(TAG, "Watch face not rendered", e)
+                null
             }
         }
+        return withTimeoutOrNull(RENDER_MS) { rendering.await() }
     }
 
     /**
@@ -280,6 +289,7 @@ class FaceHost(
 
     /** Closes the current connection; each call may fail on a dead face process (DeadObjectException). */
     private fun close() {
+        liveClient = null
         val current = connection ?: return
         connection = null
         quietly { current.client.removeClientDisconnectListener(current.disconnectListener) }

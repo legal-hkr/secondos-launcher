@@ -54,7 +54,10 @@
     <uses-permission
         android:name="android.permission.RECOVERY"
         tools:ignore="ProtectedPermissions" />
-    <!-- Back to the face when the watch wakes after 30 s over another app -->
+    <!-- Back to the face when the watch wakes after 30 s over another app: the app in front, and starting the home -->
+    <uses-permission
+        android:name="android.permission.REAL_GET_TASKS"
+        tools:ignore="ProtectedPermissions" />
     <uses-permission
         android:name="android.permission.START_ACTIVITIES_FROM_BACKGROUND"
         tools:ignore="ProtectedPermissions" />
