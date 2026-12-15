@@ -98,7 +98,8 @@ fun QuickSettingsPanel(
 ) {
     val haptics = LocalHapticFeedback.current
     val locale = LocalConfiguration.current.locales[0]
-    val level = NumberFormat.getPercentInstance(locale).format(status.batteryLevel / 100.0)
+    // The level as a number beside the battery's icon, no percent sign: the arc stays clear of the top row's corner buttons (owner, 15 Dec 2026: "100 %" made it touch them)
+    val level = NumberFormat.getIntegerInstance(locale).format(status.batteryLevel)
     val iconColor = MaterialTheme.colorScheme.onSurfaceVariant
     fun toggled(action: () -> Unit) {
         haptics.performHapticFeedback(HapticFeedbackType.Confirm)
