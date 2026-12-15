@@ -1,0 +1,9 @@
+v0.1.0
+
+First version:
+- The watch's own faces and the SecondOS face, with a face picker, hiding faces and each face's own settings
+- App list on the crown
+- Quick settings: Wi-Fi, Bluetooth, airplane mode, Do not disturb, battery saver, flashlight, brightness and the power menu
+- Notifications: groups, actions, dismissing with undo, a peek over the face and an unread dot
+- The crown's rotation opens quick settings and notifications
+- Waking by raising the wrist

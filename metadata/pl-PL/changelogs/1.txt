@@ -1,0 +1,9 @@
+v0.1.0
+
+Pierwsza wersja:
+- Tarcze zegarka i tarcza SecondOS, z wyborem tarczy, ukrywaniem tarcz i ustawieniami każdej z nich
+- Lista aplikacji pod koronką
+- Szybkie ustawienia: Wi-Fi, Bluetooth, tryb samolotowy, Nie przeszkadzać, oszczędzanie baterii, latarka, jasność i menu zasilania
+- Powiadomienia: grupy, akcje, odrzucanie z cofnięciem, podgląd nad tarczą i kropka nieprzeczytanych
+- Obrót koronki otwiera szybkie ustawienia i powiadomienia
+- Wybudzanie podniesieniem nadgarstka
