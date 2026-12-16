@@ -3,6 +3,7 @@ package sh.hnet.watch.launcher.device
 import android.content.Context
 import android.os.PowerManager
 import android.util.Log
+import sh.hnet.watch.launcher.system.shutdown
 import sh.hnet.watch.launcher.ui.PowerAction
 
 private const val TAG = "PowerActions"
@@ -13,10 +14,7 @@ class PowerActions(context: Context) {
 
     fun perform(action: PowerAction): Boolean = try {
         when (action) {
-            // PowerManager.shutdown(confirm, reason, wait) is a system API (the launcher holds REBOOT)
-            PowerAction.POWER_OFF -> PowerManager::class.java
-                .getMethod("shutdown", Boolean::class.javaPrimitiveType, String::class.java, Boolean::class.javaPrimitiveType)
-                .invoke(power, false, null, false)
+            PowerAction.POWER_OFF -> shutdown(power)
             PowerAction.RESTART -> power.reboot(null)
             PowerAction.BOOTLOADER -> power.reboot("bootloader")
             // Rebooting to recovery also needs RECOVERY

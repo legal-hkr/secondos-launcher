@@ -17,9 +17,9 @@ import kotlinx.coroutines.plus
 import sh.hnet.watch.launcher.apps.AppRepository
 import sh.hnet.watch.launcher.device.DeviceProfile
 import sh.hnet.watch.launcher.device.PowerActions
+import sh.hnet.watch.launcher.system.disableSystemBars
 import sh.hnet.watch.launcher.device.WakeController
 import sh.hnet.watch.launcher.device.WakeTarget
-import sh.hnet.watch.launcher.device.disableSystemBars
 import sh.hnet.watch.launcher.face.FaceHost
 import sh.hnet.watch.launcher.notifications.Notifications
 import sh.hnet.watch.launcher.quick.QuickSettings

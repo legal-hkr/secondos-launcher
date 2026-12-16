@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import sh.hnet.watch.launcher.system.Wake
 
 private const val TAG = "WakeController"
 
@@ -51,7 +52,7 @@ class WakeController(private val context: Context, private val profile: DevicePr
         override fun onSensorChanged(event: SensorEvent) {
             if (!power.isInteractive) {
                 Log.i(TAG, "Wrist raised: waking")
-                power.wakeByGesture()
+                Wake.byGesture(power)
             }
         }
 
@@ -71,7 +72,7 @@ class WakeController(private val context: Context, private val profile: DevicePr
                     _wakes.tryEmit(if (screenOffAt == 0L || asleep >= BACK_TO_FACE_AFTER_MS) WakeTarget.FACE else WakeTarget.WHERE_IT_WAS)
                 }
                 Intent.ACTION_POWER_CONNECTED -> {
-                    if (!power.isInteractive) power.wakeByCharger()
+                    if (!power.isInteractive) Wake.byCharger(power)
                     _chargerConnected.tryEmit(Unit)
                 }
             }

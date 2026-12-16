@@ -1,5 +1,10 @@
 # Launcher's R8 rules. The libraries (Wear Compose, watchface-client) bring their own.
 
+# :system calls Android 11's system and hidden API, compiled against the framework's headers (owner's D16, as Settings):
+# classes that the public android.jar R8 sees doesn't have. They exist on the watch; none is implemented in this app
+# (an implementation of a system-only interface would need keeping by name: Settings' WifiActionListener lesson).
+-dontwarn android.net.wifi.WifiManager$ActionListener
+
 # Stack traces stay readable enough to report
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile

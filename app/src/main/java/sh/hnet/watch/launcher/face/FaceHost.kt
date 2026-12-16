@@ -35,6 +35,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import sh.hnet.watch.launcher.device.DeviceProfile
 import sh.hnet.watch.launcher.settings.LauncherSettings
+import sh.hnet.watch.launcher.system.setWallpaper
 
 private const val TAG = "FaceHost"
 

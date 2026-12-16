@@ -21,3 +21,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "SecondOSLauncher"
 include(":app")
+include(":system")

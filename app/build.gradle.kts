@@ -58,6 +58,7 @@ tasks.configureEach {
 }
 
 dependencies {
+    implementation(project(":system"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.lifecycle.runtime.compose)

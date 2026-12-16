@@ -26,6 +26,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import sh.hnet.watch.launcher.system.Bluetooth
+import sh.hnet.watch.launcher.system.Wifi
+import sh.hnet.watch.launcher.system.setAirplaneMode
+import sh.hnet.watch.launcher.system.setBatterySaver
 
 /** A radio's state as the quick settings show it (SPEC §3.6.2). */
 enum class RadioState { OFF, TURNING_ON, ON, CONNECTED }
@@ -182,14 +186,13 @@ class QuickSettings(private val context: Context) {
         readNetworks()
     }
 
-    @Suppress("DEPRECATION", "UNCHECKED_CAST") // WifiConfiguration, connectionInfo: Android 11's system API
+    @Suppress("DEPRECATION") // connectionInfo: deprecated from API 31, Android 11's way
     private fun readNetworks() {
         if (!wifi.isWifiEnabled) {
             _networks.value = emptyList()
             return
         }
-        val saved = (callSystemApi(wifi, "getPrivilegedConfiguredNetworks", emptyArray()) as? List<WifiConfiguration>).orEmpty()
-            .associateBy { it.SSID.trim('"') }
+        val saved = Wifi.saved(wifi).associate { it.SSID.trim('"') to it.networkId }
         val connectedSsid = wifi.connectionInfo?.ssid?.trim('"')?.takeIf { _state.value.wifi == RadioState.CONNECTED }
         val results: List<ScanResult> = wifi.scanResults
         _networks.value = results
@@ -202,7 +205,7 @@ class QuickSettings(private val context: Context) {
                     level = WifiManager.calculateSignalLevel(best.level, 4).coerceIn(0, 3),
                     connected = ssid == connectedSsid,
                     connecting = ssid == connectingSsid && ssid != connectedSsid,
-                    savedId = saved[ssid]?.networkId,
+                    savedId = saved[ssid],
                     // Open: no security at all (OWE, "enhanced open", is encrypted: `owe`)
                     open = listOf("WEP", "PSK", "EAP", "SAE", "OWE").none { best.capabilities.contains(it) },
                     security = passwordSecurity(best.capabilities),
@@ -216,28 +219,20 @@ class QuickSettings(private val context: Context) {
     /** Android 11's `WifiConfiguration.SECURITY_TYPE_*` of a network joined with a password: WPA3 only, WPA2 (and the WPA2/WPA3 transition), WEP; enterprise and the rest: none. */
     private fun passwordSecurity(capabilities: String): Int? = when {
         "EAP" in capabilities -> null
-        "SAE" in capabilities && "PSK" !in capabilities -> SECURITY_SAE
-        "PSK" in capabilities -> SECURITY_PSK
-        "WEP" in capabilities -> SECURITY_WEP
+        "SAE" in capabilities && "PSK" !in capabilities -> Wifi.SECURITY_SAE
+        "PSK" in capabilities -> Wifi.SECURITY_PSK
+        "WEP" in capabilities -> Wifi.SECURITY_WEP
         else -> null
     }
 
     /** Connects to a saved or open network (networks with a password are joined in Settings, SPEC §3.6.4). */
-    @Suppress("DEPRECATION") // WifiConfiguration: the only way to describe a network to connect to on Android 11
     fun connect(network: WifiNetwork) {
-        // WifiManager.ActionListener is a system API type (the listener passed is null)
-        @SuppressLint("PrivateApi")
-        val listener = Class.forName("android.net.wifi.WifiManager\$ActionListener")
         connectingSsid = network.ssid
         val id = network.savedId
         if (id != null) {
-            callSystemApi(wifi, "connect", arrayOf(INT, listener), id, null)
+            Wifi.connect(wifi, id)
         } else if (network.open || network.owe) {
-            val config = WifiConfiguration().apply {
-                SSID = "\"${network.ssid}\""
-                if (network.owe) setSecurityParams(WifiConfiguration.SECURITY_TYPE_OWE) else allowedKeyManagement.set(WifiConfiguration.KeyMgmt.NONE)
-            }
-            callSystemApi(wifi, "connect", arrayOf(WifiConfiguration::class.java, listener), config, null)
+            Wifi.connectOpen(wifi, network.ssid, network.owe)
         }
         readNetworks()
     }
@@ -274,13 +269,10 @@ class QuickSettings(private val context: Context) {
     /** Connects or disconnects all the device's enabled profiles (BluetoothAdapter system API, Android 11). */
     fun toggleConnection(device: PairedDevice) {
         val adapter = bluetooth ?: return
-        val target = adapter.getRemoteDevice(device.address)
-        val name = if (device.connected) "disconnectAllEnabledProfiles" else "connectAllEnabledProfiles"
-        callSystemApi(adapter, name, arrayOf(BluetoothDevice::class.java), target)
+        Bluetooth.setConnected(adapter, adapter.getRemoteDevice(device.address), !device.connected)
     }
 
-    /** BluetoothDevice.isConnected (system API). */
-    private fun isConnected(device: BluetoothDevice): Boolean = callSystemApi(device, "isConnected", emptyArray()) as? Boolean ?: false
+    private fun isConnected(device: BluetoothDevice): Boolean = Bluetooth.isConnected(device)
 
     private fun kind(device: BluetoothDevice): DeviceKind {
         val cls = device.bluetoothClass ?: return DeviceKind.OTHER
@@ -303,14 +295,14 @@ class QuickSettings(private val context: Context) {
         _state.update { it.copy(airplaneMode = on) }
     }
 
-    /** ConnectivityManager.setAirplaneMode (system API). Android's behavior: Wi-Fi and Bluetooth can come back on. */
+    /** Airplane mode; Android's behavior: Wi-Fi and Bluetooth can come back on. */
     fun setAirplaneMode(enabled: Boolean) {
-        callSystemApi(connectivity, "setAirplaneMode", arrayOf(BOOLEAN), enabled)
+        setAirplaneMode(connectivity, enabled)
     }
 
-    /** PowerManager.setPowerSaveModeEnabled (system API). */
+    /** Battery saver. */
     fun setBatterySaver(enabled: Boolean) {
-        callSystemApi(power, "setPowerSaveModeEnabled", arrayOf(BOOLEAN), enabled)
+        setBatterySaver(power, enabled)
     }
 
     private fun isCharging(): Boolean {
@@ -318,8 +310,3 @@ class QuickSettings(private val context: Context) {
         return (battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
     }
 }
-
-/** Android 11's `WifiConfiguration.SECURITY_TYPE_*` values Settings' `WIFI_CONNECT` takes (Settings SPEC §3.2.3). */
-private const val SECURITY_WEP = 1
-private const val SECURITY_PSK = 2
-private const val SECURITY_SAE = 4

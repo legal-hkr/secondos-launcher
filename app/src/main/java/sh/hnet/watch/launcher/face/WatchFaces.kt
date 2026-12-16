@@ -87,16 +87,5 @@ private fun queryActivities(context: Context, intent: Intent): List<ResolveInfo>
 fun currentWallpaper(context: Context): ComponentName? =
     WallpaperManager.getInstance(context).wallpaperInfo?.component
 
-/**
- * Sets a live wallpaper. WallpaperManager.setWallpaperComponent is a system API (not in the public SDK); the
- * launcher is signed with the platform key, which exempts it from the hidden API restrictions, and holds
- * SET_WALLPAPER_COMPONENT as a privileged app.
- */
-fun setWallpaper(context: Context, component: ComponentName) {
-    WallpaperManager::class.java
-        .getMethod("setWallpaperComponent", ComponentName::class.java)
-        .invoke(WallpaperManager.getInstance(context), component)
-}
-
 /** The launcher's black wallpaper (BlankWallpaperService). */
 fun blankWallpaper(context: Context) = ComponentName(context, BlankWallpaperService::class.java)
