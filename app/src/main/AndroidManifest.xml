@@ -86,6 +86,11 @@
     <!-- Settings' entry for a network that needs a password (Settings SPEC §3.2.3): a signature permission of Settings -->
     <uses-permission android:name="sh.hnet.watch.settings.permission.WIFI_CONNECT" />
 
+    <!-- The power menu for Settings' "Zasilanie" (Settings SPEC §9, change #7): only apps signed as the launcher (the platform key) open it -->
+    <permission
+        android:name="sh.hnet.watch.launcher.permission.POWER_MENU"
+        android:protectionLevel="signature" />
+
     <application
         android:name=".LauncherApplication"
         android:allowBackup="false"
@@ -130,6 +135,18 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+
+        <!-- The power menu from Settings' System screen (Settings SPEC §9, change #7): the home with its own permission, so Home itself stays open to all -->
+        <activity-alias
+            android:name=".PowerMenu"
+            android:exported="true"
+            android:permission="sh.hnet.watch.launcher.permission.POWER_MENU"
+            android:targetActivity=".HomeActivity">
+            <intent-filter>
+                <action android:name="sh.hnet.watch.launcher.action.POWER_MENU" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity-alias>
 
         <!-- The watch's notifications (LOGIKA §15) -->
         <service
