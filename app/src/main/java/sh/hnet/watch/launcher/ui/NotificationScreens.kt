@@ -29,8 +29,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
@@ -121,12 +123,16 @@ fun NotificationsPanel(
                     }
                 }
                 items(entries, key = { it.newest.key }) { entry ->
-                    val modifier = Modifier.fillMaxWidth().transformedHeight(this, spec)
-                    val transformation = SurfaceTransformation(spec)
                     if (entry.newest.clearable && !entry.newest.ongoing) {
                         val keys = entry.keys
                         SwipeToReveal(
-                            modifier = modifier,
+                            // Wear M3 1.7's TransformingLazyColumn sample: the whole row, actions included, is scaled into its transformed height; the card inside isn't transformed again (owner's test: given only the height, cards overlapped at the list's top)
+                            modifier = Modifier.fillMaxWidth().transformedHeight(this, spec).graphicsLayer {
+                                with(spec) { applyContainerTransformation(scrollProgress) }
+                                // The revealed action is not clipped
+                                compositingStrategy = CompositingStrategy.ModulateAlpha
+                                clip = false
+                            },
                             primaryAction = {
                                 PrimaryActionButton(
                                     onClick = { onDismiss(keys) },
@@ -139,7 +145,7 @@ fun NotificationsPanel(
                             NotificationCard(entry, appIcon, Modifier.fillMaxWidth(), transformation = null) { onOpen(entry) }
                         }
                     } else {
-                        NotificationCard(entry, appIcon, modifier, transformation) { onOpen(entry) }
+                        NotificationCard(entry, appIcon, Modifier.fillMaxWidth().transformedHeight(this, spec), SurfaceTransformation(spec)) { onOpen(entry) }
                     }
                 }
             }
