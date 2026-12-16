@@ -47,6 +47,8 @@
     <string name="label_connected">Connected</string>
     <string name="label_not_connected">Not connected</string>
     <string name="label_connecting">Connecting…</string>
+    <string name="label_turning_on">Turning on…</string>
+    <string name="label_turning_off">Turning off…</string>
     <string name="label_saved">Saved</string>
     <string name="label_no_password">No password</string>
     <string name="label_needs_password">Needs a password</string>

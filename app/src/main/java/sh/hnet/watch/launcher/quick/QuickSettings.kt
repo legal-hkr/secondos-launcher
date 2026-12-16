@@ -31,8 +31,19 @@ import sh.hnet.watch.launcher.system.Wifi
 import sh.hnet.watch.launcher.system.setAirplaneMode
 import sh.hnet.watch.launcher.system.setBatterySaver
 
-/** A radio's state as the quick settings show it (SPEC §3.6.2). */
-enum class RadioState { OFF, TURNING_ON, ON, CONNECTED }
+/** A radio's state as the quick settings show it (SPEC §3.6.2): turning on or off from the tap until Android has it ([PendingSwitch]); Wi-Fi connecting to a network once on. */
+enum class RadioState {
+    OFF, TURNING_ON, TURNING_OFF, ON, CONNECTING, CONNECTED;
+
+    /** The switch's position. */
+    val on: Boolean get() = this != OFF && this != TURNING_OFF
+
+    /** Android still turning it on or off: the switch waits, inactive. */
+    val switching: Boolean get() = this == TURNING_ON || this == TURNING_OFF
+
+    /** On and settled: its networks or devices can be listed. */
+    val ready: Boolean get() = this == ON || this == CONNECTING || this == CONNECTED
+}
 
 data class QuickState(
     val wifi: RadioState = RadioState.OFF,
@@ -90,11 +101,22 @@ class QuickSettings(private val context: Context) {
 
     private var connectingSsid: String? = null
 
+    private val wifiPower = PendingSwitch(SWITCH_TIMEOUT_MS) {
+        readWifi(null)
+        readNetworks()
+    }
+    private val bluetoothPower = PendingSwitch(SWITCH_TIMEOUT_MS) {
+        readBluetooth()
+        readDevices()
+    }
+
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.action) {
                 WifiManager.SCAN_RESULTS_AVAILABLE_ACTION -> readNetworks()
                 WifiManager.WIFI_STATE_CHANGED_ACTION -> {
+                    val turning = setOf(WifiManager.WIFI_STATE_ENABLING, WifiManager.WIFI_STATE_DISABLING)
+                    if (intent.getIntExtra(WifiManager.EXTRA_WIFI_STATE, -1) in turning || intent.getIntExtra(WifiManager.EXTRA_PREVIOUS_WIFI_STATE, -1) in turning) wifiPower.began()
                     readWifi(null)
                     readNetworks()
                 }
@@ -108,6 +130,10 @@ class QuickSettings(private val context: Context) {
                 BluetoothAdapter.ACTION_STATE_CHANGED, BluetoothAdapter.ACTION_CONNECTION_STATE_CHANGED,
                 BluetoothDevice.ACTION_ACL_CONNECTED, BluetoothDevice.ACTION_ACL_DISCONNECTED,
                 BluetoothDevice.ACTION_BOND_STATE_CHANGED -> {
+                    if (intent.action == BluetoothAdapter.ACTION_STATE_CHANGED) {
+                        val turning = setOf(BluetoothAdapter.STATE_TURNING_ON, BluetoothAdapter.STATE_TURNING_OFF)
+                        if (intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, -1) in turning || intent.getIntExtra(BluetoothAdapter.EXTRA_PREVIOUS_STATE, -1) in turning) bluetoothPower.began()
+                    }
                     readBluetooth()
                     readDevices()
                 }
@@ -150,15 +176,23 @@ class QuickSettings(private val context: Context) {
 
     @Suppress("DEPRECATION") // NetworkInfo: the Android 11 way to the Wi-Fi network's state
     private fun readWifi(network: NetworkInfo?) {
-        val radio = when (wifi.wifiState) {
-            WifiManager.WIFI_STATE_ENABLING -> RadioState.TURNING_ON
-            WifiManager.WIFI_STATE_ENABLED -> {
+        val changingTo = when (wifi.wifiState) {
+            WifiManager.WIFI_STATE_ENABLING -> true
+            WifiManager.WIFI_STATE_DISABLING -> false
+            else -> null
+        }
+        wifiPower.report(if (changingTo != null) null else wifi.isWifiEnabled)
+        // The way asked for here, else Android's own (a change from Settings)
+        val toward = wifiPower.target ?: changingTo
+        val radio = when {
+            toward != null -> if (toward) RadioState.TURNING_ON else RadioState.TURNING_OFF
+            wifi.wifiState == WifiManager.WIFI_STATE_ENABLED -> {
                 val info = network ?: connectivity.allNetworks.mapNotNull { connectivity.getNetworkInfo(it) }
                     .firstOrNull { it.type == ConnectivityManager.TYPE_WIFI }
                 when (info?.detailedState) {
                     NetworkInfo.DetailedState.CONNECTED -> RadioState.CONNECTED
                     NetworkInfo.DetailedState.CONNECTING, NetworkInfo.DetailedState.AUTHENTICATING,
-                    NetworkInfo.DetailedState.OBTAINING_IPADDR -> RadioState.TURNING_ON
+                    NetworkInfo.DetailedState.OBTAINING_IPADDR -> RadioState.CONNECTING
                     // Connecting failed: "Connecting…" goes (a disconnection alone may be the old network's, on the
                     // way to the new one)
                     NetworkInfo.DetailedState.FAILED, NetworkInfo.DetailedState.BLOCKED -> {
@@ -176,7 +210,9 @@ class QuickSettings(private val context: Context) {
 
     @Suppress("DEPRECATION") // setWifiEnabled: deprecated for apps since API 29, the system's way on Android 11
     fun setWifi(enabled: Boolean) {
-        wifi.setWifiEnabled(enabled)
+        wifiPower.ask(enabled)
+        if (!wifi.setWifiEnabled(enabled)) wifiPower.drop()
+        readWifi(null)
     }
 
     /** Starts a scan; results arrive with SCAN_RESULTS_AVAILABLE_ACTION (the Wi-Fi screen, LOGIKA §14). */
@@ -241,9 +277,16 @@ class QuickSettings(private val context: Context) {
 
     private fun readBluetooth() {
         val adapter = bluetooth
-        val radio = when (adapter?.state) {
-            BluetoothAdapter.STATE_TURNING_ON -> RadioState.TURNING_ON
-            BluetoothAdapter.STATE_ON -> if (adapter.bondedDevices.orEmpty().any { isConnected(it) }) RadioState.CONNECTED else RadioState.ON
+        val changingTo = when (adapter?.state) {
+            BluetoothAdapter.STATE_TURNING_ON -> true
+            BluetoothAdapter.STATE_TURNING_OFF -> false
+            else -> null
+        }
+        bluetoothPower.report(if (changingTo != null) null else adapter?.isEnabled == true)
+        val toward = bluetoothPower.target ?: changingTo
+        val radio = when {
+            toward != null -> if (toward) RadioState.TURNING_ON else RadioState.TURNING_OFF
+            adapter?.state == BluetoothAdapter.STATE_ON -> if (adapter.bondedDevices.orEmpty().any { isConnected(it) }) RadioState.CONNECTED else RadioState.ON
             else -> RadioState.OFF
         }
         _state.update { it.copy(bluetooth = radio) }
@@ -252,7 +295,9 @@ class QuickSettings(private val context: Context) {
     @Suppress("DEPRECATION") // enable/disable: deprecated for apps since API 33, the system's way on Android 11
     fun setBluetooth(enabled: Boolean) {
         val adapter = bluetooth ?: return
-        if (enabled) adapter.enable() else adapter.disable()
+        bluetoothPower.ask(enabled)
+        if (!(if (enabled) adapter.enable() else adapter.disable())) bluetoothPower.drop()
+        readBluetooth()
     }
 
     fun readDevices() {
@@ -308,5 +353,10 @@ class QuickSettings(private val context: Context) {
     private fun isCharging(): Boolean {
         val battery = ContextCompat.registerReceiver(context, null, IntentFilter(Intent.ACTION_BATTERY_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED)
         return (battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
+    }
+
+    private companion object {
+        /** Wi-Fi and Bluetooth turn on or off within seconds; a change that never began is given up after this. */
+        const val SWITCH_TIMEOUT_MS = 20_000L
     }
 }

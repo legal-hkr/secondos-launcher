@@ -153,14 +153,14 @@ fun QuickSettingsPanel(
                     radio = state.wifi,
                     icons = intArrayOf(R.drawable.ic_wifi_off, R.drawable.ic_wifi_find, R.drawable.ic_wifi, R.drawable.ic_wifi),
                     description = R.string.content_description_wifi,
-                    onToggle = { toggled { quick.setWifi(state.wifi == RadioState.OFF) } },
+                    onToggle = { toggled { quick.setWifi(!state.wifi.on) } },
                     onLongClick = { onOpen(Route.QuickWifi) },
                 )
                 RadioToggle(
                     radio = state.bluetooth,
                     icons = intArrayOf(R.drawable.ic_bluetooth_disabled, R.drawable.ic_bluetooth_searching, R.drawable.ic_bluetooth, R.drawable.ic_bluetooth_connected),
                     description = R.string.content_description_bluetooth,
-                    onToggle = { toggled { quick.setBluetooth(state.bluetooth == RadioState.OFF) } },
+                    onToggle = { toggled { quick.setBluetooth(!state.bluetooth.on) } },
                     onLongClick = { onOpen(Route.QuickBluetooth) },
                 )
                 Toggle(state.airplaneMode, R.drawable.ic_flight, R.drawable.ic_flight_outline, R.string.content_description_airplane) {
@@ -186,25 +186,41 @@ fun QuickSettingsPanel(
     }
 }
 
+/** A radio switch's value: "Włączanie…"/"Wyłączanie…" while Android turns it on or off, else on or off. */
+@StringRes
+private fun radioLabel(radio: RadioState, @StringRes on: Int, @StringRes off: Int): Int = when (radio) {
+    RadioState.TURNING_ON -> R.string.label_turning_on
+    RadioState.TURNING_OFF -> R.string.label_turning_off
+    else -> if (radio.on) on else off
+}
+
+/** A radio's toggle; [icons]: off, turning on or connecting, on, connected. While Android turns it on or off the toggle shows the new position, inactive (owner's test, 16 Dec 2026); a long press still opens the details. */
 @Composable
 private fun RadioToggle(radio: RadioState, icons: IntArray, @StringRes description: Int, onToggle: () -> Unit, onLongClick: () -> Unit) {
+    val icon = when (radio) {
+        RadioState.OFF, RadioState.TURNING_OFF -> icons[0]
+        RadioState.TURNING_ON, RadioState.CONNECTING -> icons[1]
+        RadioState.ON -> icons[2]
+        RadioState.CONNECTED -> icons[3]
+    }
     // IconToggleButton has no long press: a layer of the same size takes the clicks, sharing the button's
     // interaction source, so the button still shows its press and its shape morph
     val interaction = remember { MutableInteractionSource() }
     Box(Modifier.size(QS_BUTTON)) {
         IconToggleButton(
-            checked = radio != RadioState.OFF,
+            checked = radio.on,
             onCheckedChange = { onToggle() },
+            enabled = !radio.switching,
             modifier = Modifier.size(QS_BUTTON),
             interactionSource = interaction,
             shapes = IconToggleButtonDefaults.animatedShapes(),
         ) {
-            Icon(painterResource(icons[radio.ordinal]), contentDescription = stringResource(description))
+            Icon(painterResource(icon), contentDescription = stringResource(description))
         }
         Box(
             Modifier
                 .size(QS_BUTTON)
-                .combinedClickable(interactionSource = interaction, indication = null, onLongClick = onLongClick, onClick = onToggle),
+                .combinedClickable(interactionSource = interaction, indication = null, onLongClick = onLongClick, onClick = { if (!radio.switching) onToggle() }),
         )
     }
 }
@@ -242,19 +258,20 @@ fun WifiScreen(quick: QuickSettings, onPassword: (WifiNetwork) -> Unit) {
     val state by quick.state.collectAsState()
     val networks by quick.networks.collectAsState()
     LaunchedEffect(Unit) { quick.scan() }
-    val enabled = state.wifi != RadioState.OFF
+    val radio = state.wifi
     DetailList(R.string.content_description_wifi) { spec ->
         item {
             SwitchButton(
-                checked = enabled,
+                checked = radio.on,
                 onCheckedChange = { quick.setWifi(it) },
+                enabled = !radio.switching,
                 modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
                 transformation = SurfaceTransformation(spec),
                 label = { Text(stringResource(R.string.content_description_wifi)) },
-                secondaryLabel = { Text(stringResource(if (enabled) R.string.label_on else R.string.label_off)) },
+                secondaryLabel = { Text(stringResource(radioLabel(radio, R.string.label_on, R.string.label_off))) },
             )
         }
-        if (enabled) {
+        if (radio.ready) {
             if (networks.isEmpty()) item { EmptyText(R.string.msg_no_networks) }
             items(networks, key = { it.ssid }) { network ->
                 NetworkRow(network, Modifier.fillMaxWidth().transformedHeight(this, spec), SurfaceTransformation(spec)) {
@@ -300,19 +317,20 @@ fun BluetoothScreen(quick: QuickSettings) {
     val state by quick.state.collectAsState()
     val devices by quick.devices.collectAsState()
     LaunchedEffect(state.bluetooth) { quick.readDevices() }
-    val enabled = state.bluetooth != RadioState.OFF
+    val radio = state.bluetooth
     DetailList(R.string.content_description_bluetooth) { spec ->
         item {
             SwitchButton(
-                checked = enabled,
+                checked = radio.on,
                 onCheckedChange = { quick.setBluetooth(it) },
+                enabled = !radio.switching,
                 modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
                 transformation = SurfaceTransformation(spec),
                 label = { Text(stringResource(R.string.content_description_bluetooth)) },
-                secondaryLabel = { Text(stringResource(if (enabled) R.string.label_on_bt else R.string.label_off_bt)) },
+                secondaryLabel = { Text(stringResource(radioLabel(radio, R.string.label_on_bt, R.string.label_off_bt))) },
             )
         }
-        if (enabled) {
+        if (radio.ready) {
             if (devices.isEmpty()) item { EmptyText(R.string.msg_no_paired_devices) }
             items(devices, key = { it.address }) { device ->
                 DeviceRow(device, Modifier.fillMaxWidth().transformedHeight(this, spec), SurfaceTransformation(spec)) { quick.toggleConnection(device) }
