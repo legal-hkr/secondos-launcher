@@ -273,9 +273,7 @@ fun LauncherNav(
                                 appIcon = appIcon,
                                 closeConnection = remember(height, spatial) { panels.closeConnection(scope, height, spatial) },
                                 onOpen = ::openNotification,
-                                onHide = app.notifications::hide,
-                                onUndo = app.notifications::undoDismiss,
-                                onCommit = app.notifications::commitDismiss,
+                                onDismiss = app.notifications::commitDismiss,
                             )
                         }
                     }

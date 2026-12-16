@@ -75,9 +75,6 @@ class Notifications(private val context: Context) {
 
     private var listener: NotificationListenerService? = null
 
-    /** Keys hidden while their undo runs (SPEC §3.7.2, §3.7.4). */
-    private val pendingDismissals = mutableSetOf<String>()
-
     /** Keys canceled but not yet gone: cancelNotification is asynchronous, they stay hidden until removed. */
     private val canceled = mutableSetOf<String>()
 
@@ -127,21 +124,10 @@ class Notifications(private val context: Context) {
         _unread.value = false
     }
 
-    /** Hides a notification until [commitDismiss] or [undoDismiss] (the undo time, SPEC §3.7.2). */
-    fun hide(keys: Collection<String>) {
-        pendingDismissals += keys
-        reload()
-    }
-
-    fun undoDismiss(keys: Collection<String>) {
-        pendingDismissals -= keys.toSet()
-        reload()
-    }
-
+    /** Dismisses notifications at once (owner, 16 Dec 2026: no Undo on the watch; "Clear all" asks first). */
     fun commitDismiss(keys: Collection<String>) {
         val service = listener
         keys.forEach { key ->
-            pendingDismissals -= key
             if (service == null) return@forEach
             try {
                 service.cancelNotification(key)
@@ -199,7 +185,7 @@ class Notifications(private val context: Context) {
         val ranking = service.currentRanking
         summaries = active.filter { it.notification.isGroupSummaryOf() }.associate { it.groupKey to it.key }
         _items.value = active
-            .filter { it.key !in pendingDismissals && it.key !in canceled }
+            .filter { it.key !in canceled }
             // The launcher's own notifications aren't listed (LOGIKA §15)
             .filter { it.packageName != context.packageName }
             .filter { !it.notification.isGroupSummaryOf() }

@@ -23,7 +23,6 @@
     <string name="title_notifications">Powiadomienia</string>
     <string name="msg_no_notifications">Brak powiadomień</string>
     <string name="button_clear_all">Wyczyść</string>
-    <string name="button_undo">Cofnij</string>
     <string name="button_dismiss">Odrzuć</string>
     <string name="button_open">Otwórz</string>
     <string name="label_group_count">%1$s (%2$d)</string>
@@ -55,4 +54,5 @@
     <string name="msg_no_paired_devices">Brak sparowanych urządzeń</string>
     <string name="title_brightness">Jasność</string>
     <string name="content_description_unread">Nieprzeczytane powiadomienia</string>
+    <string name="dialog_clear_all_title">Wyczyścić wszystkie powiadomienia?</string>
 </resources>

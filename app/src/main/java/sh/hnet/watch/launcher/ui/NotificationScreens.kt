@@ -4,6 +4,10 @@ import android.app.PendingIntent
 import android.graphics.Bitmap
 import android.graphics.drawable.Drawable
 import android.text.format.DateUtils
+import androidx.compose.ui.text.style.TextAlign
+import androidx.wear.compose.material3.IconButtonDefaults
+import androidx.wear.compose.material3.AlertDialogDefaults
+import androidx.wear.compose.material3.AlertDialog
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -17,11 +21,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,7 +50,6 @@ import androidx.wear.compose.material3.EdgeButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.MaterialTheme
-import androidx.wear.compose.material3.RevealValue
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.SwipeToReveal
@@ -56,11 +57,7 @@ import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.TimeText
 import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
-import androidx.wear.compose.material3.rememberRevealState
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import sh.hnet.watch.launcher.R
 import sh.hnet.watch.launcher.notifications.NotificationEntry
@@ -72,13 +69,10 @@ private val PEEK_WIDTH = 180.dp
 // Edge buttons carry text only: with an icon, Polish labels ("Wyczyść") don't fit the small edge button
 // (owner, 15 Dec 2026)
 
-/** Time to undo a dismissal and "Clear all" (SPEC §3.7.2, §3.7.4). */
-private const val UNDO_MS = 5000L
-
 /**
- * The notification list (SPEC §3.7.1–§3.7.5): ongoing first, then newest; a swipe from right to left dismisses
- * with undo; "Clear all" at the end, then "Undo" for 5 s. [closeConnection] takes the list's pull past its top
- * (closing the panel).
+ * The notification list (SPEC §3.7.1–§3.7.5): ongoing first, then newest; a swipe from right to left dismisses at
+ * once; "Clear all" at the end asks first (owner, 16 Dec 2026: no Undo on the watch – a dismissed notification goes as
+ * on Wear OS, a removal of everything asks). [closeConnection] takes the list's pull past its top (closing the panel).
  */
 @Composable
 fun NotificationsPanel(
@@ -90,24 +84,11 @@ fun NotificationsPanel(
     /** Nothing is above the panel: the list holds the focus for the crown (again after a screen opened from it). */
     onTop: Boolean,
     onOpen: (NotificationEntry) -> Unit,
-    onHide: (Collection<String>) -> Unit,
-    onUndo: (Collection<String>) -> Unit,
-    onCommit: (Collection<String>) -> Unit,
+    onDismiss: (Collection<String>) -> Unit,
 ) {
     val state = rememberTransformingLazyColumnState()
     val spec = rememberTransformationSpec()
-    val scope = rememberCoroutineScope()
-    // Dismissals waiting for their undo time, by row (the newest notification's key): the job and every key
-    val pending = remember { mutableStateMapOf<String, Pair<Job, List<String>>>() }
-    var clearedKeys by remember { mutableStateOf<List<String>?>(null) }
-    var clearJob by remember { mutableStateOf<Job?>(null) }
-    // Leaving the list commits what waits (SPEC §3.7.4)
-    DisposableEffect(Unit) {
-        onDispose {
-            pending.values.flatMap { it.second }.takeIf { it.isNotEmpty() }?.let(onCommit)
-            clearedKeys?.let(onCommit)
-        }
-    }
+    var clearing by remember { mutableStateOf(false) }
     val clearable = entries.filter { it.newest.clearable && !it.newest.ongoing }
     // The crown scrolls the list: it takes the focus as the panel appears
     val focus = remember { FocusRequester() }
@@ -121,27 +102,8 @@ fun NotificationsPanel(
             scrollState = state,
             timeText = { TimeText() },
             edgeButton = {
-                when {
-                    clearedKeys != null -> EdgeButton(
-                        onClick = {
-                            clearJob?.cancel()
-                            clearedKeys?.let(onUndo)
-                            clearedKeys = null
-                        },
-                        colors = ButtonDefaults.filledTonalButtonColors(),
-                    ) {
-                        Text(stringResource(R.string.button_undo))
-                    }
-                    clearable.isNotEmpty() -> EdgeButton(onClick = {
-                        val keys = clearable.flatMap { it.keys }
-                        onHide(keys)
-                        clearedKeys = keys
-                        clearJob = scope.launch {
-                            delay(UNDO_MS)
-                            onCommit(keys)
-                            clearedKeys = null
-                        }
-                    }) {
+                if (clearable.isNotEmpty()) {
+                    EdgeButton(onClick = { clearing = true }) {
                         Text(stringResource(R.string.button_clear_all))
                     }
                 }
@@ -162,40 +124,17 @@ fun NotificationsPanel(
                     val modifier = Modifier.fillMaxWidth().transformedHeight(this, spec)
                     val transformation = SurfaceTransformation(spec)
                     if (entry.newest.clearable && !entry.newest.ongoing) {
-                        val reveal = rememberRevealState()
                         val keys = entry.keys
-                        // One waiting dismissal per row: a second one (tap after swipe) replaces the first
-                        fun schedule() {
-                            pending.remove(entry.newest.key)?.first?.cancel()
-                            pending[entry.newest.key] = scope.launch {
-                                delay(UNDO_MS)
-                                pending.remove(entry.newest.key)
-                                onCommit(keys)
-                            } to keys
-                        }
                         SwipeToReveal(
-                            revealState = reveal,
                             modifier = modifier,
                             primaryAction = {
                                 PrimaryActionButton(
-                                    onClick = {
-                                        scope.launch { reveal.animateTo(RevealValue.RightRevealed) }
-                                        schedule()
-                                    },
+                                    onClick = { onDismiss(keys) },
                                     icon = { Icon(painterResource(R.drawable.ic_close), contentDescription = null) },
                                     text = { Text(stringResource(R.string.button_dismiss)) },
                                 )
                             },
-                            onSwipePrimaryAction = { schedule() },
-                            undoPrimaryAction = {
-                                UndoActionButton(
-                                    onClick = {
-                                        pending.remove(entry.newest.key)?.first?.cancel()
-                                        scope.launch { reveal.animateTo(RevealValue.Covered) }
-                                    },
-                                    text = { Text(stringResource(R.string.button_undo)) },
-                                )
-                            },
+                            onSwipePrimaryAction = { onDismiss(keys) },
                         ) {
                             NotificationCard(entry, appIcon, Modifier.fillMaxWidth(), transformation = null) { onOpen(entry) }
                         }
@@ -205,7 +144,22 @@ fun NotificationsPanel(
                 }
             }
         }
-    }
+        AlertDialog(
+        visible = clearing,
+        onDismissRequest = { clearing = false },
+        title = { Text(stringResource(R.string.dialog_clear_all_title), textAlign = TextAlign.Center) },
+        confirmButton = {
+            AlertDialogDefaults.ConfirmButton(
+                onClick = {
+                    clearing = false
+                    onDismiss(clearable.flatMap { it.keys })
+                },
+                colors = IconButtonDefaults.filledIconButtonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError),
+            )
+        },
+        dismissButton = { AlertDialogDefaults.DismissButton(onClick = { clearing = false }) },
+    )
+}
 }
 
 
