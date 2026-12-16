@@ -334,7 +334,7 @@ fun NotificationGroupScreen(
     val state = rememberTransformingLazyColumnState()
     val spec = rememberTransformationSpec()
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        ScreenScaffold(scrollState = state, timeText = { TimeText() }) { padding ->
+        ScreenScaffold(scrollState = state, contentPadding = roundListPadding(), timeText = { TimeText() }) { padding ->
             TransformingLazyColumn(state = state, contentPadding = padding) {
                 items(items.sortedByDescending { it.time }, key = { it.key }) { item ->
                     NotificationCard(NotificationEntry(item, 1, listOf(item.key)), appIcon, Modifier.fillMaxWidth().transformedHeight(this, spec), SurfaceTransformation(spec)) { onOpen(item) }

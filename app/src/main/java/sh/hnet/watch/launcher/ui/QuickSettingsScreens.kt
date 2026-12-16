@@ -413,7 +413,7 @@ private fun DetailList(@StringRes title: Int, content: TransformingLazyColumnSco
     val state = rememberTransformingLazyColumnState()
     val spec = rememberTransformationSpec()
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        ScreenScaffold(scrollState = state, timeText = { TimeText() }) { padding ->
+        ScreenScaffold(scrollState = state, contentPadding = roundListPadding(), timeText = { TimeText() }) { padding ->
             TransformingLazyColumn(state = state, contentPadding = padding) {
                 item {
                     ListHeader(modifier = Modifier.transformedHeight(this, spec), transformation = SurfaceTransformation(spec)) {
@@ -459,7 +459,7 @@ fun PowerMenuScreen(developerOptions: Boolean, onAction: (PowerAction) -> Unit) 
     val state = rememberTransformingLazyColumnState()
     val spec = rememberTransformationSpec()
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        ScreenScaffold(scrollState = state, timeText = { TimeText() }) { padding ->
+        ScreenScaffold(scrollState = state, contentPadding = roundListPadding(), timeText = { TimeText() }) { padding ->
             // A short list stands in the middle of the circle, not at its top where the corners are cut
             TransformingLazyColumn(
                 state = state,

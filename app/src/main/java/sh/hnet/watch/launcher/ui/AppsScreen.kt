@@ -59,7 +59,7 @@ fun AppsScreen(
     var cantOpen by remember { mutableStateOf(false) }
     val cantOpenText = stringResource(R.string.error_cant_open)
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        ScreenScaffold(scrollState = state, timeText = { TimeText() }) { padding ->
+        ScreenScaffold(scrollState = state, contentPadding = roundListPadding(), timeText = { TimeText() }) { padding ->
             TransformingLazyColumn(state = state, contentPadding = padding) {
                 item {
                     ListHeader(modifier = Modifier.transformedHeight(this, spec), transformation = SurfaceTransformation(spec)) {
