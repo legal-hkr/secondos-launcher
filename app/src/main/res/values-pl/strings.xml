@@ -47,6 +47,7 @@
     <string name="label_connected">Połączono</string>
     <string name="label_not_connected">Nie połączono</string>
     <string name="label_connecting">Łączenie…</string>
+    <string name="label_disconnecting">Rozłączanie…</string>
     <string name="label_turning_on">Włączanie…</string>
     <string name="label_turning_off">Wyłączanie…</string>
     <string name="label_saved">Zapisana</string>

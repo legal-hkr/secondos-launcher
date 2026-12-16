@@ -70,8 +70,8 @@ data class WifiNetwork(
     val security: Int?,
 )
 
-/** A paired Bluetooth device in the Bluetooth screen (SPEC §3.6.5). */
-data class PairedDevice(val address: String, val name: String, val kind: DeviceKind, val connected: Boolean)
+/** A paired Bluetooth device in the Bluetooth screen (SPEC §3.6.5); [changingTo]: connecting (true) or disconnecting (false) since a tap, until Android has it. */
+data class PairedDevice(val address: String, val name: String, val kind: DeviceKind, val connected: Boolean, val changingTo: Boolean? = null)
 
 enum class DeviceKind { HEADPHONES, HEART_RATE, SPEAKER, WATCH, PHONE, OTHER }
 
@@ -109,6 +109,8 @@ class QuickSettings(private val context: Context) {
         readBluetooth()
         readDevices()
     }
+    private val connection = PendingSwitch(CONNECT_TIMEOUT_MS) { readDevices() }
+    private var connectionAddress: String? = null
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -307,14 +309,27 @@ class QuickSettings(private val context: Context) {
             return
         }
         _devices.value = adapter.bondedDevices.orEmpty()
-            .map { PairedDevice(it.address, it.name ?: it.address, kind(it), isConnected(it)) }
+            .map {
+                val connected = isConnected(it)
+                val changingTo = if (it.address == connectionAddress) {
+                    connection.report(connected)
+                    connection.target
+                } else {
+                    null
+                }
+                PairedDevice(it.address, it.name ?: it.address, kind(it), connected, changingTo)
+            }
             .sortedWith(compareByDescending<PairedDevice> { it.connected }.thenBy { it.name.lowercase() })
     }
 
-    /** Connects or disconnects all the device's enabled profiles (BluetoothAdapter system API, Android 11). */
+    /** Connects or disconnects all the device's enabled profiles (BluetoothAdapter system API, Android 11); "Łączenie…" until it is (owner, 16 Dec 2026). */
     fun toggleConnection(device: PairedDevice) {
         val adapter = bluetooth ?: return
-        Bluetooth.setConnected(adapter, adapter.getRemoteDevice(device.address), !device.connected)
+        connectionAddress = device.address
+        connection.ask(!device.connected)
+        // Refused at once (review): no "Łączenie…" for nothing
+        if (!Bluetooth.setConnected(adapter, adapter.getRemoteDevice(device.address), !device.connected)) connection.drop()
+        readDevices()
     }
 
     private fun isConnected(device: BluetoothDevice): Boolean = Bluetooth.isConnected(device)
@@ -358,5 +373,8 @@ class QuickSettings(private val context: Context) {
     private companion object {
         /** Wi-Fi and Bluetooth turn on or off within seconds; a change that never began is given up after this. */
         const val SWITCH_TIMEOUT_MS = 20_000L
+
+        /** A device that doesn't answer (out of reach, or with no audio profile, as a phone): given up after this. */
+        const val CONNECT_TIMEOUT_MS = 15_000L
     }
 }

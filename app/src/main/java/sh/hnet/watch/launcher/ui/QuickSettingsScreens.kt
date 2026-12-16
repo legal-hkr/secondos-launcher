@@ -349,13 +349,20 @@ private fun DeviceRow(device: PairedDevice, modifier: Modifier, transformation: 
         DeviceKind.PHONE -> R.drawable.ic_smartphone
         DeviceKind.OTHER -> R.drawable.ic_bluetooth
     }
+    val status = when (device.changingTo) {
+        true -> R.string.label_connecting
+        false -> R.string.label_disconnecting
+        null -> if (device.connected) R.string.label_connected else R.string.label_not_connected
+    }
     Button(
         onClick = onClick,
         modifier = modifier,
         transformation = transformation,
+        // Connecting or disconnecting: inactive until Android has it (owner, 16 Dec 2026)
+        enabled = device.changingTo == null,
         colors = ButtonDefaults.filledTonalButtonColors(iconColor = if (device.connected) MaterialTheme.colorScheme.primary else Color.Unspecified),
         icon = { Icon(painterResource(icon), contentDescription = null) },
-        secondaryLabel = { Text(stringResource(if (device.connected) R.string.label_connected else R.string.label_not_connected)) },
+        secondaryLabel = { Text(stringResource(status)) },
         label = { Text(device.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
     )
 }
