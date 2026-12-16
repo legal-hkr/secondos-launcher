@@ -30,15 +30,12 @@ import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.ButtonDefaults
-import androidx.wear.compose.material3.CurvedTextDefaults
-import androidx.wear.compose.material3.FailureConfirmationDialog
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.TimeText
-import androidx.wear.compose.material3.curvedText
 import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
 import kotlinx.coroutines.Dispatchers
@@ -57,7 +54,6 @@ fun AppsScreen(
     val spec = rememberTransformationSpec()
     val view = LocalView.current
     var cantOpen by remember { mutableStateOf(false) }
-    val cantOpenText = stringResource(R.string.error_cant_open)
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         ScreenScaffold(scrollState = state, contentPadding = roundListPadding(), timeText = { TimeText() }) { padding ->
             TransformingLazyColumn(state = state, contentPadding = padding) {
@@ -96,12 +92,7 @@ fun AppsScreen(
                 }
             }
         }
-        FailureConfirmationDialog(
-            visible = cantOpen,
-            onDismissRequest = { cantOpen = false },
-            // The dialog's own style, within the library's sweep for static content, ended with an ellipsis
-            curvedText = { curvedText(cantOpenText, maxSweepAngle = CurvedTextDefaults.StaticContentMaxSweepAngle, overflow = TextOverflow.Ellipsis) },
-        )
+        CantOpenPopup(cantOpen) { cantOpen = false }
     }
 }
 

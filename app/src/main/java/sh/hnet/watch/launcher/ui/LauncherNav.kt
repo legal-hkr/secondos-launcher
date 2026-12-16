@@ -35,16 +35,11 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.rotary.onPreRotaryScrollEvent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.ui.NavDisplay
 import androidx.wear.compose.material3.AppScaffold
-import androidx.wear.compose.material3.CurvedTextDefaults
-import androidx.wear.compose.material3.FailureConfirmationDialog
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.SwipeToDismissBox
-import androidx.wear.compose.material3.curvedText
 import androidx.wear.compose.navigation3.rememberSwipeDismissableSceneStrategy
 import java.text.Collator
 import kotlinx.coroutines.Dispatchers
@@ -153,7 +148,6 @@ fun LauncherNav(
     val appIcon = { packageName: String -> app.apps.packageIcon(packageName) }
     val haptics = LocalHapticFeedback.current
     var cantOpen by remember { mutableStateOf(false) }
-    val cantOpenText = stringResource(R.string.error_cant_open)
     /** Starts an activity; false when there is none to start (the persistent process must not crash on it). */
     fun tryStart(intent: Intent): Boolean = try {
         context.startActivity(intent)
@@ -389,12 +383,7 @@ fun LauncherNav(
                     }
                 },
             )
-            FailureConfirmationDialog(
-                visible = cantOpen,
-                onDismissRequest = { cantOpen = false },
-                // The dialog's own style, within the library's sweep for static content, ended with an ellipsis
-                curvedText = { curvedText(cantOpenText, maxSweepAngle = CurvedTextDefaults.StaticContentMaxSweepAngle, overflow = TextOverflow.Ellipsis) },
-            )
+            CantOpenPopup(cantOpen) { cantOpen = false }
         }
     }
 }

@@ -4,7 +4,7 @@
 
     <string name="title_apps">Aplikacje</string>
     <string name="msg_no_apps">Brak aplikacji</string>
-    <string name="error_cant_open">Błąd</string>
+    <string name="error_cant_open">Nie można otworzyć</string>
 
     <string name="button_edit">Edytuj</string>
     <string name="title_all_faces">Wszystkie tarcze</string>
