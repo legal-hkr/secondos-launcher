@@ -237,7 +237,7 @@ private fun Action(@DrawableRes icon: Int, @StringRes description: Int, onClick:
 
 /** The Wi-Fi screen (SPEC §3.6.4). */
 @Composable
-fun WifiScreen(quick: QuickSettings) {
+fun WifiScreen(quick: QuickSettings, onPassword: (WifiNetwork) -> Unit) {
     val state by quick.state.collectAsState()
     val networks by quick.networks.collectAsState()
     LaunchedEffect(Unit) { quick.scan() }
@@ -256,7 +256,10 @@ fun WifiScreen(quick: QuickSettings) {
         if (enabled) {
             if (networks.isEmpty()) item { EmptyText(R.string.msg_no_networks) }
             items(networks, key = { it.ssid }) { network ->
-                NetworkRow(network, Modifier.fillMaxWidth().transformedHeight(this, spec), SurfaceTransformation(spec)) { quick.connect(network) }
+                NetworkRow(network, Modifier.fillMaxWidth().transformedHeight(this, spec), SurfaceTransformation(spec)) {
+                    // A network that needs a password is joined in Settings, at its keyboard (Settings SPEC §3.2.3, launcher change #1)
+                    if (network.savedId != null || network.open || network.owe) quick.connect(network) else onPassword(network)
+                }
             }
         }
     }
@@ -264,12 +267,12 @@ fun WifiScreen(quick: QuickSettings) {
 
 @Composable
 private fun NetworkRow(network: WifiNetwork, modifier: Modifier, transformation: SurfaceTransformation, onClick: () -> Unit) {
-    val canConnect = network.savedId != null || network.open
+    val canConnect = network.savedId != null || network.open || network.owe || network.security != null
     val label = when {
         network.connected -> R.string.label_connected
         network.connecting -> R.string.label_connecting
         network.savedId != null -> R.string.label_saved
-        network.open -> R.string.label_no_password
+        network.open || network.owe -> R.string.label_no_password
         else -> R.string.label_needs_password
     }
     val icon = when (network.level) {

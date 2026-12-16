@@ -49,6 +49,10 @@ data class WifiNetwork(
     /** Saved: its network id, null when not saved. */
     val savedId: Int?,
     val open: Boolean,
+    /** OWE ("Enhanced Open"): encrypted without a password, joined here as an open one. */
+    val owe: Boolean,
+    /** For a network joined with a password in Settings (Settings SPEC §3.2.3): its `WifiConfiguration.SECURITY_TYPE_*`; null when open or not supported (enterprise). */
+    val security: Int?,
 )
 
 /** A paired Bluetooth device in the Bluetooth screen (SPEC §3.6.5). */
@@ -199,12 +203,23 @@ class QuickSettings(private val context: Context) {
                     connected = ssid == connectedSsid,
                     connecting = ssid == connectingSsid && ssid != connectedSsid,
                     savedId = saved[ssid]?.networkId,
-                    // Open: no security at all (OWE, "enhanced open", is encrypted and joined in Settings)
+                    // Open: no security at all (OWE, "enhanced open", is encrypted: `owe`)
                     open = listOf("WEP", "PSK", "EAP", "SAE", "OWE").none { best.capabilities.contains(it) },
+                    security = passwordSecurity(best.capabilities),
+                    owe = "OWE" in best.capabilities && listOf("PSK", "SAE", "EAP", "WEP").none { best.capabilities.contains(it) },
                 )
             }
             // Connected, saved, open, others; each by signal (SPEC §3.6.4)
             .sortedWith(compareByDescending<WifiNetwork> { it.connected }.thenByDescending { it.savedId != null }.thenByDescending { it.open }.thenByDescending { it.level })
+    }
+
+    /** Android 11's `WifiConfiguration.SECURITY_TYPE_*` of a network joined with a password: WPA3 only, WPA2 (and the WPA2/WPA3 transition), WEP; enterprise and the rest: none. */
+    private fun passwordSecurity(capabilities: String): Int? = when {
+        "EAP" in capabilities -> null
+        "SAE" in capabilities && "PSK" !in capabilities -> SECURITY_SAE
+        "PSK" in capabilities -> SECURITY_PSK
+        "WEP" in capabilities -> SECURITY_WEP
+        else -> null
     }
 
     /** Connects to a saved or open network (networks with a password are joined in Settings, SPEC §3.6.4). */
@@ -217,10 +232,10 @@ class QuickSettings(private val context: Context) {
         val id = network.savedId
         if (id != null) {
             callSystemApi(wifi, "connect", arrayOf(INT, listener), id, null)
-        } else if (network.open) {
+        } else if (network.open || network.owe) {
             val config = WifiConfiguration().apply {
                 SSID = "\"${network.ssid}\""
-                allowedKeyManagement.set(WifiConfiguration.KeyMgmt.NONE)
+                if (network.owe) setSecurityParams(WifiConfiguration.SECURITY_TYPE_OWE) else allowedKeyManagement.set(WifiConfiguration.KeyMgmt.NONE)
             }
             callSystemApi(wifi, "connect", arrayOf(WifiConfiguration::class.java, listener), config, null)
         }
@@ -303,3 +318,8 @@ class QuickSettings(private val context: Context) {
         return (battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
     }
 }
+
+/** Android 11's `WifiConfiguration.SECURITY_TYPE_*` values Settings' `WIFI_CONNECT` takes (Settings SPEC §3.2.3). */
+private const val SECURITY_WEP = 1
+private const val SECURITY_PSK = 2
+private const val SECURITY_SAE = 4

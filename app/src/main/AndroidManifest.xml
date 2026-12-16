@@ -83,6 +83,9 @@
     <!-- Persistent: the system keeps the watch's home running (wrist sensor, face host). Backup: allowBackup="false"
          covers Android 11; the rules cover later versions. Icon: the system's default until the launcher's own (the
          launcher has no entry in the app list). -->
+    <!-- Settings' entry for a network that needs a password (Settings SPEC §3.2.3): a signature permission of Settings -->
+    <uses-permission android:name="sh.hnet.watch.settings.permission.WIFI_CONNECT" />
+
     <application
         android:name=".LauncherApplication"
         android:allowBackup="false"

@@ -160,6 +160,9 @@ fun LauncherNav(
         true
     } catch (e: ActivityNotFoundException) {
         false
+    } catch (e: SecurityException) {
+        // An activity behind a permission the launcher doesn't hold (Settings' WIFI_CONNECT before Settings is installed)
+        false
     }
     var rotaryHeight by remember { mutableFloatStateOf(1f) }
 
@@ -329,7 +332,16 @@ fun LauncherNav(
                             onOpen = { entry, options -> app.apps.open(entry, options?.toBundle()) },
                         )
                     }
-                    entry<Route.QuickWifi> { WifiScreen(app.quick) }
+                    entry<Route.QuickWifi> {
+                        WifiScreen(app.quick, onPassword = { network ->
+                            val connect = Intent(SETTINGS_WIFI_CONNECT)
+                                .setPackage(SETTINGS_PACKAGE)
+                                .putExtra(SETTINGS_EXTRA_SSID, network.ssid)
+                                .putExtra(SETTINGS_EXTRA_SECURITY, network.security ?: return@WifiScreen)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            if (!tryStart(connect)) cantOpen = true
+                        })
+                    }
                     entry<Route.QuickBluetooth> { BluetoothScreen(app.quick) }
                     entry<Route.QuickBrightness> { BrightnessScreen(app.quick) }
                     entry<Route.Flashlight> {
@@ -388,3 +400,9 @@ fun LauncherNav(
         }
     }
 }
+
+/** Settings' entry for a network that needs a password (Settings SPEC §3.2.3): its action, package and extras; the launcher holds its permission. */
+private const val SETTINGS_PACKAGE = "sh.hnet.watch.settings"
+private const val SETTINGS_WIFI_CONNECT = "sh.hnet.watch.settings.action.WIFI_CONNECT"
+private const val SETTINGS_EXTRA_SSID = "sh.hnet.watch.settings.extra.SSID"
+private const val SETTINGS_EXTRA_SECURITY = "sh.hnet.watch.settings.extra.SECURITY"
