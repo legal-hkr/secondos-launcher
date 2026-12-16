@@ -73,6 +73,7 @@ import java.text.NumberFormat
 import kotlin.math.abs
 import sh.hnet.watch.launcher.R
 import sh.hnet.watch.launcher.quick.BRIGHTNESS_STEPS
+import sh.hnet.watch.launcher.quick.brightnessOffset
 import sh.hnet.watch.launcher.quick.DeviceKind
 import sh.hnet.watch.launcher.quick.PairedDevice
 import sh.hnet.watch.launcher.quick.QuickSettings
@@ -341,9 +342,11 @@ private fun DeviceRow(device: PairedDevice, modifier: Modifier, transformation: 
     )
 }
 
-/** The brightness screen (SPEC §3.6.6): Wear's Stepper, 10 steps, the crown changes it. */
+/** The brightness screen (SPEC §3.6.6): Wear's Stepper, 10 steps, the crown changes it; with automatic brightness the steps are its offset (Settings SPEC §9 #5). */
 @Composable
 fun BrightnessScreen(quick: QuickSettings) {
+    // The mode is Settings' (Display): read once per opening, as the step
+    val automatic = remember { quick.brightness.automatic }
     var step by remember { mutableIntStateOf(quick.brightness.step()) }
     val locale = LocalConfiguration.current.locales[0]
     // Wear M3's Stepper has no crown handling: the crown's rotation steps here, one step per notch's worth
@@ -383,7 +386,10 @@ fun BrightnessScreen(quick: QuickSettings) {
             // No icon (owner, 15 Dec 2026: with it the value didn't fit between the Stepper's buttons)
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(stringResource(R.string.title_brightness), style = MaterialTheme.typography.titleMedium)
-                Text(NumberFormat.getPercentInstance(locale).format(step / BRIGHTNESS_STEPS.toDouble()), style = MaterialTheme.typography.numeralSmall)
+                Text(
+                    if (automatic) brightnessOffset(step) else NumberFormat.getPercentInstance(locale).format(step / BRIGHTNESS_STEPS.toDouble()),
+                    style = MaterialTheme.typography.numeralSmall,
+                )
             }
         }
     }
