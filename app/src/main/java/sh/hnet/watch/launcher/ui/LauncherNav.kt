@@ -51,7 +51,11 @@ import sh.hnet.watch.launcher.R
 import sh.hnet.watch.launcher.face.FaceId
 import sh.hnet.watch.launcher.face.FaceState
 import sh.hnet.watch.launcher.face.installedFaces
+import sh.hnet.watch.launcher.lock.LockStatus
+import sh.hnet.watch.launcher.lock.UnlockGate
 import sh.hnet.watch.launcher.notifications.NotificationEntry
+import sh.hnet.watch.launcher.notifications.NotificationItem
+import sh.hnet.watch.launcher.notifications.forLockedWatch
 
 /** The launcher's screens above the face (SPEC §3); the face is the root of the back stack. */
 sealed interface Route {
@@ -79,6 +83,8 @@ private const val PEEK_AFTER_WAKE_MS = 10_000L
 fun LauncherNav(
     backStack: SnapshotStateList<Route>,
     panels: PanelState,
+    /** What a locked watch does only after the PIN (D35). */
+    gate: UnlockGate,
 ) {
     val context = LocalContext.current
     val app = context.applicationContext as LauncherApplication
@@ -91,13 +97,19 @@ fun LauncherNav(
     val items by app.notifications.items.collectAsState()
     val unread by app.notifications.unread.collectAsState()
     val screenOn by app.wake.screenOn.collectAsState()
+    val lock by app.lock.status.collectAsState()
     var faces by remember { mutableStateOf(installedFaces(context)) }
     var currentImage by remember { mutableStateOf<Bitmap?>(null) }
     var chargingRing by remember { mutableStateOf(false) }
     var openingPicker by remember { mutableStateOf(false) }
     var peek by remember { mutableStateOf<NotificationEntry?>(null) }
-    var pendingPeek by remember { mutableStateOf<Pair<NotificationEntry, Long>?>(null) }
-    val entries = remember(items) { app.notifications.entries(items) }
+    var pendingPeek by remember { mutableStateOf<Pair<NotificationItem, Long>?>(null) }
+    /** A notification as the watch shows it now: on a locked watch per D36 B, null when hidden. */
+    fun shown(item: NotificationItem, status: LockStatus = lock): NotificationItem? =
+        if (status.locked) item.forLockedWatch(status.notifications) else item
+    val entries = remember(items, lock) { app.notifications.entries(items.mapNotNull { shown(it) }) }
+    // The dot: a notification arrived since the list was opened, one the watch shows as it is now
+    val anyUnread = remember(unread, items, lock) { items.any { it.key in unread && shown(it) != null } }
 
     LaunchedEffect(Unit) {
         app.wake.chargerConnected.collect {
@@ -109,11 +121,11 @@ fun LauncherNav(
     // New notifications peek over the face; with the screen off, a wrist raise within 10 s shows them (§3.7.6)
     LaunchedEffect(Unit) {
         app.notifications.peeks.collect { new ->
-            val entry = NotificationEntry(new.item, 1, listOf(new.item.key))
             if (!app.wake.screenOn.value) {
-                pendingPeek = entry to new.at
+                pendingPeek = new.item to new.at
             } else if (app.homeInFront && backStack.size == 1 && panels.panel == null) {
-                peek = entry
+                // As the watch is now (the face's state may be a frame behind); hidden on a locked watch: no peek
+                shown(new.item, app.lock.status.value)?.let { peek = NotificationEntry(it, 1, listOf(it.key)) }
             }
         }
     }
@@ -121,7 +133,11 @@ fun LauncherNav(
         app.wake.wakes.collect {
             val waiting = pendingPeek
             pendingPeek = null
-            if (waiting != null && SystemClock.elapsedRealtime() - waiting.second < PEEK_AFTER_WAKE_MS) peek = waiting.first
+            if (waiting != null && SystemClock.elapsedRealtime() - waiting.second < PEEK_AFTER_WAKE_MS) {
+                // The watch may have locked while the screen was off: shown as it is now
+                app.lock.refresh()
+                shown(waiting.first, app.lock.status.value)?.let { peek = NotificationEntry(it, 1, listOf(it.key)) }
+            }
         }
     }
     LaunchedEffect(peek) {
@@ -141,7 +157,8 @@ fun LauncherNav(
     // The lighter variant without motion on battery saver (SPEC §3.11)
     val spatial = if (reducedMotion) null else MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
     fun isVisible(face: FaceId) = visibility?.isVisible(face) ?: false
-    fun openNotification(entry: NotificationEntry) {
+    /** Opens a notification or its group; on a locked watch after the PIN (D35), then in full. */
+    fun openNotification(entry: NotificationEntry) = gate.run {
         val group = entry.newest.groupKey
         backStack.add(if (entry.isGroup && group != null) Route.NotificationGroup(group) else Route.Notification(entry.newest.key))
     }
@@ -182,9 +199,11 @@ fun LauncherNav(
                 status = status,
                 marksBand = app.profile.marksBand(faceState.face),
                 chargingRingVisible = chargingRing,
-                unread = unread,
+                unread = anyUnread,
+                locked = lock.locked,
                 onLongPress = {
-                    if (!openingPicker) {
+                    // The picker and the editor need the PIN on a locked watch (D35)
+                    if (!openingPicker) gate.run {
                         openingPicker = true
                         scope.launch {
                             faces = installedFaces(context)
@@ -196,6 +215,9 @@ fun LauncherNav(
                         }
                     }
                 },
+                // Both panels open on a locked watch too (owner, 17 Dec 2026, D35 B – as AOSP 11's quick settings on a
+                // phone's lock screen: the PIN protects the data, not the switches); leaving quick settings for a list or
+                // another app asks for the PIN (QuickSettingsPanel's onOpen and onSettings below)
                 onDragStart = { down -> panels.start(if (down) Panel.QUICK else Panel.NOTIFICATIONS) },
                 onDrag = { dy -> panels.dragBy(dy, height) },
                 onDragEnd = { panels.settle(scope, spatial) },
@@ -255,8 +277,11 @@ fun LauncherNav(
                                     doNotDisturb = status.doNotDisturb,
                                     quick = app.quick,
                                     onDoNotDisturb = app.notifications::setDoNotDisturb,
-                                    onOpen = { backStack.add(it) },
-                                    onSettings = { if (!tryStart(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))) cantOpen = true },
+                                    onOpen = { route ->
+                                        // The networks' and devices' lists need the PIN on a locked watch; brightness, the flashlight and the power menu don't (D35 B)
+                                        if (route == Route.QuickWifi || route == Route.QuickBluetooth) gate.run { backStack.add(route) } else backStack.add(route)
+                                    },
+                                    onSettings = { gate.run { if (!tryStart(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))) cantOpen = true } },
                                     onTop = backStack.size == 1,
                                 )
                             }
@@ -268,6 +293,7 @@ fun LauncherNav(
                                 closeConnection = remember(height, spatial) { panels.closeConnection(scope, height, spatial) },
                                 onOpen = ::openNotification,
                                 onDismiss = app.notifications::commitDismiss,
+                                gate = gate,
                             )
                         }
                     }
@@ -342,12 +368,16 @@ fun LauncherNav(
                     entry<Route.PowerMenu> {
                         val developer = remember { Settings.Global.getInt(context.contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) != 0 }
                         PowerMenuScreen(developerOptions = developer) { action ->
-                            scope.launch {
-                                // Let "Powering off…" draw first; the call doesn't return when it works
-                                delay(300)
-                                val done = withContext(Dispatchers.IO) { app.power.perform(action) }
-                                if (!done) backStack.remove(Route.PowerMenu)
+                            val perform: () -> Unit = {
+                                scope.launch {
+                                    // Let "Powering off…" draw first; the call doesn't return when it works
+                                    delay(300)
+                                    val done = withContext(Dispatchers.IO) { app.power.perform(action) }
+                                    if (!done) backStack.remove(Route.PowerMenu)
+                                }
                             }
+                            // Power off and restart work on a locked watch; the bootloader and recovery need the PIN (D35)
+                            if (action.whileLocked) perform() else gate.run(onCancelled = { backStack.remove(Route.PowerMenu) }, action = perform)
                         }
                     }
                     entry<Route.Notification> { route ->
@@ -360,15 +390,21 @@ fun LauncherNav(
                                 item = item,
                                 appIcon = appIcon,
                                 picture = { app.notifications.picture(item.key) },
+                                // Reached only after the PIN on a locked watch (the face comes back as the screen
+                                // goes off); gated still, as everything acting on a notification (D35)
                                 onAction = { intent, open ->
-                                    app.notifications.send(intent)
-                                    // Opened: an auto-cancel notification goes, as SystemUI does on a tap
-                                    if (open && item.autoCancel) app.notifications.commitDismiss(listOf(item.key))
-                                    backStack.remove(route)
+                                    gate.run {
+                                        app.notifications.send(intent)
+                                        // Opened: an auto-cancel notification goes, as SystemUI does on a tap
+                                        if (open && item.autoCancel) app.notifications.commitDismiss(listOf(item.key))
+                                        backStack.remove(route)
+                                    }
                                 },
                                 onDismiss = {
-                                    app.notifications.commitDismiss(listOf(item.key))
-                                    backStack.remove(route)
+                                    gate.run {
+                                        app.notifications.commitDismiss(listOf(item.key))
+                                        backStack.remove(route)
+                                    }
                                 },
                             )
                         }

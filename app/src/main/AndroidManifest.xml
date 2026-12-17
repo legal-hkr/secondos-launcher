@@ -61,6 +61,10 @@
     <uses-permission
         android:name="android.permission.START_ACTIVITIES_FROM_BACKGROUND"
         tools:ignore="ProtectedPermissions" />
+    <!-- The locked face (Settings stage 4): whether the keyguard can go without the PIN, as SystemUI follows it (signature) -->
+    <uses-permission
+        android:name="android.permission.TRUST_LISTENER"
+        tools:ignore="ProtectedPermissions" />
 
     <queries>
         <!-- Watch faces: live wallpapers with a control service and an editor -->

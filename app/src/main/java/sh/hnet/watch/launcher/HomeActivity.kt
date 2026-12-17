@@ -13,6 +13,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.launch
 import sh.hnet.watch.launcher.device.WakeTarget
+import sh.hnet.watch.launcher.lock.UnlockGate
 import sh.hnet.watch.launcher.ui.LauncherNav
 import sh.hnet.watch.launcher.ui.LauncherTheme
 import sh.hnet.watch.launcher.ui.PanelState
@@ -23,14 +24,20 @@ class HomeActivity : ComponentActivity() {
     private val backStack = mutableStateListOf<Route>(Route.Face)
     private val panels = PanelState()
     private val app get() = application as LauncherApplication
+    // The system services exist only once the activity is attached
+    private val gate by lazy { UnlockGate.of(this) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // The face shows on a locked watch, occluding the keyguard; the watch stays locked (LOGIKA-4 §5). What needs
+        // the PIN asks for it through the gate (D35).
+        setShowWhenLocked(true)
         setContent {
             LauncherTheme {
                 LauncherNav(
                     backStack = backStack,
                     panels = panels,
+                    gate = gate,
                 )
             }
         }
@@ -66,7 +73,7 @@ class HomeActivity : ComponentActivity() {
                 // to front from behind another app, as Launcher3 tells it): on the face the app list, elsewhere
                 // the face. From another app: the face.
                 val alreadyHere = hasWindowFocus() && (intent.flags and Intent.FLAG_ACTIVITY_BROUGHT_TO_FRONT) == 0
-                if (alreadyHere && backStack.size == 1 && panels.panel == null) backStack.add(Route.Apps) else toFace()
+                if (alreadyHere && backStack.size == 1 && panels.panel == null) openApps() else toFace()
             }
         }
     }
@@ -74,11 +81,17 @@ class HomeActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         app.homeInFront = true
+        app.lock.refresh()
     }
 
     override fun onPause() {
         super.onPause()
         app.homeInFront = false
+    }
+
+    /** The app list; on a locked watch after the PIN (D35). */
+    private fun openApps() = gate.run {
+        if (backStack.size == 1 && backStack.last() == Route.Face) backStack.add(Route.Apps)
     }
 
     private fun toFace() {

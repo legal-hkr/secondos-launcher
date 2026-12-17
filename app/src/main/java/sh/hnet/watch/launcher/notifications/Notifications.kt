@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import sh.hnet.watch.launcher.LauncherApplication
+import sh.hnet.watch.launcher.system.LockscreenVisibility
 
 private const val TAG = "Notifications"
 
@@ -47,7 +48,16 @@ data class NotificationItem(
     /** Opening it removes it (FLAG_AUTO_CANCEL), as SystemUI does on a tap. */
     val autoCancel: Boolean,
     val hasPicture: Boolean,
+    /** What the app and the user said about it on a locked watch (D36 B). */
+    val lockscreen: LockscreenFacts = LockscreenFacts(),
+    /** The app's public version (`Notification.publicVersion`), shown on a locked watch instead of a private one. */
+    val publicVersion: PublicVersion? = null,
+    /** Shown as a locked watch shows a private notification: the public version or "New notification" ([forLockedWatch]). */
+    val redacted: Boolean = false,
 )
+
+/** The title and text of a notification's public version. */
+data class PublicVersion(val title: String, val text: String)
 
 /** A row of the list: one notification, or a group shown as its newest notification with the count. */
 data class NotificationEntry(val newest: NotificationItem, val count: Int, val keys: List<String>) {
@@ -62,9 +72,11 @@ class Notifications(private val context: Context) {
     private val _items = MutableStateFlow<List<NotificationItem>>(emptyList())
     val items: StateFlow<List<NotificationItem>> = _items.asStateFlow()
 
-    private val _unread = MutableStateFlow(false)
-    /** A notification arrived since the list was last opened (the face's dot, SPEC §3.7.8). */
-    val unread: StateFlow<Boolean> = _unread.asStateFlow()
+    private val _unread = MutableStateFlow<Set<String>>(emptySet())
+    /**
+     * The notifications that arrived since the list was last opened, by key (the face's dot, SPEC §3.7.8): kept by key so a locked watch shows the dot only for one it shows (stage 4 review: a hidden one must not say that something arrived).
+     */
+    val unread: StateFlow<Set<String>> = _unread.asStateFlow()
 
     private val _peeks = MutableSharedFlow<Peek>(extraBufferCapacity = 4)
     /** New notifications that may peek over the face (LOGIKA §17). */
@@ -101,7 +113,7 @@ class Notifications(private val context: Context) {
         if (known || sbn.packageName == context.packageName) return
         val item = _items.value.firstOrNull { it.key == sbn.key } ?: return
         if (item.ongoing) return
-        _unread.value = true
+        _unread.value += sbn.key
         val service = listener ?: return
         val ranking = NotificationListenerService.Ranking()
         val ranked = service.currentRanking.getRanking(sbn.key, ranking)
@@ -114,6 +126,7 @@ class Notifications(private val context: Context) {
 
     internal fun onRemoved(sbn: StatusBarNotification) {
         canceled -= sbn.key
+        _unread.value -= sbn.key
         reload()
     }
 
@@ -121,7 +134,7 @@ class Notifications(private val context: Context) {
 
     /** The list was opened: the face's dot goes. */
     fun markRead() {
-        _unread.value = false
+        _unread.value = emptySet()
     }
 
     /** Dismisses notifications at once (owner, 16 Dec 2026: no Undo on the watch; "Clear all" asks first). */
@@ -189,16 +202,16 @@ class Notifications(private val context: Context) {
             // The launcher's own notifications aren't listed (LOGIKA §15)
             .filter { it.packageName != context.packageName }
             .filter { !it.notification.isGroupSummaryOf() }
-            .filter { sbn ->
+            .mapNotNull { sbn ->
                 val r = NotificationListenerService.Ranking()
-                !ranking.getRanking(sbn.key, r) || r.importance > NotificationManager.IMPORTANCE_MIN
+                val ranked = ranking.getRanking(sbn.key, r)
+                if (ranked && r.importance <= NotificationManager.IMPORTANCE_MIN) null else toItem(sbn, r.takeIf { ranked })
             }
-            .map { toItem(it) }
     }
 
     private fun Notification.isGroupSummaryOf(): Boolean = flags and Notification.FLAG_GROUP_SUMMARY != 0
 
-    private fun toItem(sbn: StatusBarNotification): NotificationItem {
+    private fun toItem(sbn: StatusBarNotification, ranking: NotificationListenerService.Ranking?): NotificationItem {
         val n = sbn.notification
         val extras: Bundle = n.extras
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
@@ -229,6 +242,18 @@ class Notifications(private val context: Context) {
             contentIntent = n.contentIntent,
             autoCancel = n.flags and Notification.FLAG_AUTO_CANCEL != 0,
             hasPicture = extras.containsKey(Notification.EXTRA_PICTURE),
+            lockscreen = LockscreenFacts(
+                visibility = n.visibility,
+                visibilityOverride = ranking?.let { LockscreenVisibility.override(it) } ?: LockscreenVisibility.NO_OVERRIDE,
+                channelVisibility = ranking?.channel?.lockscreenVisibility ?: LockscreenVisibility.NO_OVERRIDE,
+                importance = ranking?.importance ?: NotificationManager.IMPORTANCE_DEFAULT,
+            ),
+            publicVersion = n.publicVersion?.extras?.let { public ->
+                PublicVersion(
+                    title = public.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty(),
+                    text = public.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty(),
+                )
+            },
         )
     }
 

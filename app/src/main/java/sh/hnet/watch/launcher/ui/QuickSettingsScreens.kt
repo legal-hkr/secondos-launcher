@@ -517,9 +517,10 @@ fun PowerMenuScreen(developerOptions: Boolean, onAction: (PowerAction) -> Unit) 
     }
 }
 
-enum class PowerAction(@param:DrawableRes val icon: Int, @param:StringRes val label: Int, @param:StringRes val target: Int?) {
-    POWER_OFF(R.drawable.ic_power_settings_new, R.string.button_power_off, null),
-    RESTART(R.drawable.ic_restart_alt, R.string.button_restart, null),
-    BOOTLOADER(R.drawable.ic_memory, R.string.button_restart, R.string.label_bootloader),
-    RECOVERY(R.drawable.ic_build, R.string.button_restart, R.string.label_recovery),
+/** [whileLocked]: works on a locked watch without the PIN (D35: power off and restart, which only strengthen the lock). */
+enum class PowerAction(@param:DrawableRes val icon: Int, @param:StringRes val label: Int, @param:StringRes val target: Int?, val whileLocked: Boolean) {
+    POWER_OFF(R.drawable.ic_power_settings_new, R.string.button_power_off, null, true),
+    RESTART(R.drawable.ic_restart_alt, R.string.button_restart, null, true),
+    BOOTLOADER(R.drawable.ic_memory, R.string.button_restart, R.string.label_bootloader, false),
+    RECOVERY(R.drawable.ic_build, R.string.button_restart, R.string.label_recovery, false),
 }

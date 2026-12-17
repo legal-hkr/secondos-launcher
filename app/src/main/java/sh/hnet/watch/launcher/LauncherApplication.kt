@@ -2,6 +2,7 @@ package sh.hnet.watch.launcher
 
 import android.app.ActivityManager
 import android.app.Application
+import android.app.KeyguardManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -21,6 +22,7 @@ import sh.hnet.watch.launcher.system.disableSystemBars
 import sh.hnet.watch.launcher.device.WakeController
 import sh.hnet.watch.launcher.device.WakeTarget
 import sh.hnet.watch.launcher.face.FaceHost
+import sh.hnet.watch.launcher.lock.LockState
 import sh.hnet.watch.launcher.notifications.Notifications
 import sh.hnet.watch.launcher.quick.QuickSettings
 import sh.hnet.watch.launcher.settings.LauncherSettings
@@ -51,6 +53,8 @@ class LauncherApplication : Application() {
         private set
     lateinit var power: PowerActions
         private set
+    lateinit var lock: LockState
+        private set
 
     /** The app in front when the screen went off. */
     private var topAtSleep: String? = null
@@ -79,6 +83,7 @@ class LauncherApplication : Application() {
         quick = QuickSettings(this).also { it.start() }
         notifications = Notifications(this)
         power = PowerActions(this)
+        lock = LockState(this).also { it.start() }
         // The process may start before the storage is unlocked (the black wallpaper is direct boot aware): the
         // launcher's settings live in credential-protected storage, so the face host starts once it's unlocked
         // Listening first, then checking: an unlock in between is not missed (start() runs once)
@@ -91,27 +96,40 @@ class LauncherApplication : Application() {
         ContextCompat.registerReceiver(this, unlocked, IntentFilter(Intent.ACTION_USER_UNLOCKED), ContextCompat.RECEIVER_NOT_EXPORTED)
         if (getSystemService(UserManager::class.java).isUserUnlocked) faceHost.start()
         scope.launch {
-            // Waking after 30 s or more over another app: back to the face (SPEC §3.8)
+            // Waking after 30 s or more over another app: back to the face (SPEC §3.8); on a locked watch at once,
+            // so the face, not AOSP's lock screen over the app, shows the locked watch (LOGIKA-4 §5)
             wake.wakes.collect { target ->
                 // Only over the app the user left: an app that turned the screen on itself (an alarm, a call) or
                 // came up while it was off stays in front
                 val top = topPackage()
-                if (target == WakeTarget.FACE && top != packageName && top == topAtSleep) {
-                    try {
-                        startActivity(
-                            Intent(this@LauncherApplication, HomeActivity::class.java)
-                                // The screen is just coming on: no closing animation of the app left
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
-                                .putExtra(HomeActivity.EXTRA_TO_FACE, true),
-                        )
-                    } catch (e: Exception) {
-                        Log.w("Launcher", "Face not brought back", e)
-                    }
-                }
+                val locked = getSystemService(KeyguardManager::class.java).isKeyguardLocked
+                if ((target == WakeTarget.FACE || locked) && top != packageName && top == topAtSleep) bringFace()
             }
         }
         scope.launch {
-            wake.screenOn.collect { on -> if (!on) topAtSleep = topPackage() }
+            wake.screenOn.collect { on ->
+                if (on) return@collect
+                topAtSleep = topPackage()
+                // With a PIN the keyguard locks the watch as the screen goes off, and the launcher shows when locked: a
+                // screen above the face (the app list) would wake unlocked, so the face comes forward now (LOGIKA-4 §5).
+                // Another app in front is left alone here – an alarm or a call that will ring over the lock must not
+                // end behind the face; the waking above brings the face over the app the user left.
+                if (lock.secure && topAtSleep == packageName && getSystemService(UserManager::class.java).isUserUnlocked) bringFace()
+            }
+        }
+    }
+
+    /** The face in front, the launcher's screens above it closed ([HomeActivity.EXTRA_TO_FACE]). */
+    private fun bringFace() {
+        try {
+            startActivity(
+                Intent(this, HomeActivity::class.java)
+                    // The screen is coming on or going off: no closing animation of the app left
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                    .putExtra(HomeActivity.EXTRA_TO_FACE, true),
+            )
+        } catch (e: Exception) {
+            Log.w("Launcher", "Face not brought back", e)
         }
     }
 

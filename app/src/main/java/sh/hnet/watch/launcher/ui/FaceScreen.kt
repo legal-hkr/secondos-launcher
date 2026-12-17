@@ -88,6 +88,8 @@ fun FaceScreen(
     dragEnabled: Boolean,
     /** Unread notifications: the dot (SPEC §3.2.2). */
     unread: Boolean,
+    /** The watch is locked: the lock mark first (Settings SPEC §9 #8). */
+    locked: Boolean,
     onLongPress: () -> Unit,
     /** A vertical drag starts on the face: down opens quick settings, up notifications (SPEC §3.1). */
     onDragStart: (down: Boolean) -> Unit,
@@ -161,7 +163,7 @@ fun FaceScreen(
             }
         }
         val band = if (state is FaceState.Running) marksBand else MarksBand.TOP
-        StatusMarks(status, band)
+        StatusMarks(status, locked, band)
         if (unread) UnreadDot(if (band == MarksBand.TOP) MarksBand.BOTTOM else MarksBand.TOP)
         ChargingRing(chargingRingVisible, status.batteryLevel)
     }
@@ -237,10 +239,11 @@ private fun FailedNote() {
     }
 }
 
-/** At most three marks by priority, in one row in the top or bottom band (SPEC §3.2.2). */
+/** At most three marks by priority, in one row in the top or bottom band (SPEC §3.2.2); a locked watch's first. */
 @Composable
-private fun StatusMarks(status: WatchStatus, band: MarksBand) {
+private fun StatusMarks(status: WatchStatus, locked: Boolean, band: MarksBand) {
     val marks = buildList {
+        if (locked) add(Mark.Locked)
         if (status.charging) add(Mark.Charging)
         if (!status.charging && status.batteryLevel <= LOW_BATTERY) add(Mark.Low)
         if (status.airplaneMode) add(Mark.Airplane)
@@ -271,6 +274,7 @@ private fun StatusMarks(status: WatchStatus, band: MarksBand) {
 }
 
 private enum class Mark(@param:DrawableRes val icon: Int, val description: Int) {
+    Locked(R.drawable.ic_lock, R.string.content_description_locked),
     Charging(R.drawable.ic_bolt, R.string.content_description_charging),
     Low(R.drawable.ic_battery_alert, R.string.content_description_battery_low),
     Airplane(R.drawable.ic_flight, R.string.content_description_airplane),

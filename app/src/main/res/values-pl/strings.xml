@@ -19,6 +19,7 @@
     <string name="content_description_airplane">Tryb samolotowy</string>
     <string name="content_description_dnd">Nie przeszkadzać</string>
     <string name="content_description_battery_saver">Oszczędzanie baterii</string>
+    <string name="content_description_locked">Zegarek zablokowany</string>
 
     <string name="title_notifications">Powiadomienia</string>
     <string name="msg_no_notifications">Brak powiadomień</string>
@@ -26,6 +27,7 @@
     <string name="button_dismiss">Odrzuć</string>
     <string name="button_open">Otwórz</string>
     <string name="label_group_count">%1$s (%2$d)</string>
+    <string name="label_new_notification">Nowe powiadomienie</string>
     <string name="content_description_wifi">Wi-Fi</string>
     <string name="content_description_bluetooth">Bluetooth</string>
     <string name="content_description_flashlight">Latarka</string>

@@ -24,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,14 +55,18 @@ import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.SurfaceTransformation
+import androidx.wear.compose.material3.RevealValue
 import androidx.wear.compose.material3.SwipeToReveal
+import androidx.wear.compose.material3.rememberRevealState
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.TimeText
 import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import sh.hnet.watch.launcher.R
+import sh.hnet.watch.launcher.lock.UnlockGate
 import sh.hnet.watch.launcher.notifications.NotificationEntry
 import sh.hnet.watch.launcher.notifications.NotificationItem
 
@@ -87,8 +92,11 @@ fun NotificationsPanel(
     onTop: Boolean,
     onOpen: (NotificationEntry) -> Unit,
     onDismiss: (Collection<String>) -> Unit,
+    /** Dismissing and clearing need the PIN on a locked watch (D35). */
+    gate: UnlockGate,
 ) {
     val state = rememberTransformingLazyColumnState()
+    val scope = rememberCoroutineScope()
     val spec = rememberTransformationSpec()
     var clearing by remember { mutableStateOf(false) }
     val clearable = entries.filter { it.newest.clearable && !it.newest.ongoing }
@@ -105,7 +113,7 @@ fun NotificationsPanel(
             timeText = { TimeText() },
             edgeButton = {
                 if (clearable.isNotEmpty()) {
-                    EdgeButton(onClick = { clearing = true }) {
+                    EdgeButton(onClick = { gate.run { clearing = true } }) {
                         Text(stringResource(R.string.button_clear_all))
                     }
                 }
@@ -125,7 +133,11 @@ fun NotificationsPanel(
                 items(entries, key = { it.newest.key }) { entry ->
                     if (entry.newest.clearable && !entry.newest.ongoing) {
                         val keys = entry.keys
+                        val reveal = rememberRevealState()
+                        // Not dismissed (the PIN wasn't entered): the card slides back
+                        val dismiss = { gate.run(onCancelled = { scope.launch { reveal.animateTo(RevealValue.Covered) } }) { onDismiss(keys) } }
                         SwipeToReveal(
+                            revealState = reveal,
                             // Wear M3 1.7's TransformingLazyColumn sample: the whole row, actions included, is scaled into its transformed height; the card inside isn't transformed again (owner's test: given only the height, cards overlapped at the list's top)
                             modifier = Modifier.fillMaxWidth().transformedHeight(this, spec).graphicsLayer {
                                 with(spec) { applyContainerTransformation(scrollProgress) }
@@ -135,12 +147,12 @@ fun NotificationsPanel(
                             },
                             primaryAction = {
                                 PrimaryActionButton(
-                                    onClick = { onDismiss(keys) },
+                                    onClick = dismiss,
                                     icon = { Icon(painterResource(R.drawable.ic_close), contentDescription = null) },
                                     text = { Text(stringResource(R.string.button_dismiss)) },
                                 )
                             },
-                            onSwipePrimaryAction = { onDismiss(keys) },
+                            onSwipePrimaryAction = dismiss,
                         ) {
                             NotificationCard(entry, appIcon, Modifier.fillMaxWidth(), transformation = null) { onOpen(entry) }
                         }
@@ -194,7 +206,8 @@ fun NotificationCard(
             )
         },
         time = { Text(DateUtils.getRelativeTimeSpanString(item.time, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS, DateUtils.FORMAT_ABBREV_RELATIVE).toString()) },
-        title = { Text(item.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        // A private notification on a locked watch without a public version: only that something came (D36 B)
+        title = { Text(if (item.redacted && item.title.isEmpty()) stringResource(R.string.label_new_notification) else item.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
     ) {
         if (item.text.isNotEmpty()) Text(item.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }

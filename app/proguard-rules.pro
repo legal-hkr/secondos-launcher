@@ -1,9 +1,13 @@
 # Launcher's R8 rules. The libraries (Wear Compose, watchface-client) bring their own.
 
 # :system calls Android 11's system and hidden API, compiled against the framework's headers (owner's D16, as Settings):
-# classes that the public android.jar R8 sees doesn't have. They exist on the watch; none is implemented in this app
-# (an implementation of a system-only interface would need keeping by name: Settings' WifiActionListener lesson).
+# classes that the public android.jar R8 sees doesn't have. They exist on the watch. An implementation of a
+# system-only interface is kept by name (Settings' WifiActionListener lesson): R8 doesn't know the interface and would
+# take its methods for unused.
 -dontwarn android.net.wifi.WifiManager$ActionListener
+-dontwarn android.app.trust.TrustManager
+-dontwarn android.app.trust.TrustManager$TrustListener
+-keep class sh.hnet.watch.launcher.system.TrustChanges { *; }
 
 # Stack traces stay readable enough to report
 -keepattributes SourceFile,LineNumberTable
