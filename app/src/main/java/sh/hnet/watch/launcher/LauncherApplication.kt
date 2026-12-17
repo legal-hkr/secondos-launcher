@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.res.Configuration
 import android.os.UserManager
+import android.provider.Settings
 import android.util.Log
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -18,6 +19,7 @@ import kotlinx.coroutines.plus
 import sh.hnet.watch.launcher.apps.AppRepository
 import sh.hnet.watch.launcher.device.DeviceProfile
 import sh.hnet.watch.launcher.device.PowerActions
+import sh.hnet.watch.launcher.system.SettingKeys
 import sh.hnet.watch.launcher.system.disableSystemBars
 import sh.hnet.watch.launcher.device.WakeController
 import sh.hnet.watch.launcher.device.WakeTarget
@@ -119,8 +121,11 @@ class LauncherApplication : Application() {
         }
     }
 
-    /** The face in front, the launcher's screens above it closed ([HomeActivity.EXTRA_TO_FACE]). */
+    /**
+     * The face in front, the launcher's screens above it closed ([HomeActivity.EXTRA_TO_FACE]). Not before the first run is over: until then Settings' first run is the home screen, and bringing the face would skip its steps (Settings LOGIKA-5a §3).
+     */
     private fun bringFace() {
+        if (Settings.Secure.getInt(contentResolver, SettingKeys.USER_SETUP_COMPLETE, 0) == 0) return
         try {
             startActivity(
                 Intent(this, HomeActivity::class.java)

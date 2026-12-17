@@ -15,4 +15,7 @@ object SettingKeys {
 
     /** Silent notifications (importance below default) on a locked watch (`Secure`, 0/1; SystemUI's default 1). */
     const val LOCK_SCREEN_SHOW_SILENT_NOTIFICATIONS = Settings.Secure.LOCK_SCREEN_SHOW_SILENT_NOTIFICATIONS
+
+    /** The first run is over (`Secure`, 0/1): Settings' first run is the home screen until then (Settings LOGIKA-5a). */
+    const val USER_SETUP_COMPLETE = Settings.Secure.USER_SETUP_COMPLETE
 }
