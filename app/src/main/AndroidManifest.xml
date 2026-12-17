@@ -9,6 +9,11 @@
         android:protectionLevel="signature" />
 
     <uses-permission android:name="com.google.android.wearable.permission.BIND_WATCH_FACE_CONTROL" />
+    <!-- The launcher's options that the phone sets too, read and changed by the bridge (sh.hnet.watch.bridge,
+         platform key) through OptionsProvider. Signature: the SecondOS apps only. -->
+    <permission
+        android:name="sh.hnet.watch.permission.OPTIONS"
+        android:protectionLevel="signature" />
     <!-- System permissions of the watch's home (platform key, priv-app; privapp list in secondos-vendor) -->
     <uses-permission
         android:name="android.permission.SET_WALLPAPER_COMPONENT"
@@ -187,5 +192,10 @@
                 android:name="android.service.wallpaper"
                 android:resource="@xml/blank_wallpaper" />
         </service>
+        <provider
+            android:name=".settings.OptionsProvider"
+            android:authorities="sh.hnet.watch.launcher.options"
+            android:exported="true"
+            android:permission="sh.hnet.watch.permission.OPTIONS" />
     </application>
 </manifest>

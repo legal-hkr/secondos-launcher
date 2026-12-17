@@ -27,6 +27,8 @@ import sh.hnet.watch.launcher.face.FaceHost
 import sh.hnet.watch.launcher.lock.LockState
 import sh.hnet.watch.launcher.notifications.Notifications
 import sh.hnet.watch.launcher.quick.QuickSettings
+import sh.hnet.watch.launcher.settings.LauncherOption
+import sh.hnet.watch.launcher.settings.LauncherOptions
 import sh.hnet.watch.launcher.settings.LauncherSettings
 import sh.hnet.watch.launcher.status.StatusRepository
 
@@ -48,6 +50,8 @@ class LauncherApplication : Application() {
     lateinit var apps: AppRepository
         private set
     lateinit var wake: WakeController
+        private set
+    lateinit var options: LauncherOptions
         private set
     lateinit var quick: QuickSettings
         private set
@@ -78,6 +82,7 @@ class LauncherApplication : Application() {
         disableSystemBars(this)
         profile = DeviceProfile.load(this)
         settings = LauncherSettings(this, profile)
+        options = LauncherOptions(this)
         faceHost = FaceHost(this, scope, settings, profile)
         status = StatusRepository(this).also { it.start() }
         apps = AppRepository(this, profile).also { it.start() }
@@ -93,10 +98,14 @@ class LauncherApplication : Application() {
             override fun onReceive(context: Context, intent: Intent) {
                 unregisterReceiver(this)
                 faceHost.start()
+                followOptions()
             }
         }
         ContextCompat.registerReceiver(this, unlocked, IntentFilter(Intent.ACTION_USER_UNLOCKED), ContextCompat.RECEIVER_NOT_EXPORTED)
-        if (getSystemService(UserManager::class.java).isUserUnlocked) faceHost.start()
+        if (getSystemService(UserManager::class.java).isUserUnlocked) {
+            faceHost.start()
+            followOptions()
+        }
         scope.launch {
             // Waking after 30 s or more over another app: back to the face (SPEC §3.8); on a locked watch at once,
             // so the face, not AOSP's lock screen over the app, shows the locked watch (LOGIKA-4 §5)
@@ -142,5 +151,15 @@ class LauncherApplication : Application() {
         super.onConfigurationChanged(newConfig)
         // The language may have changed: the A–Z order follows it
         apps.reload()
+    }
+
+    /**
+     * The options live in credential-protected storage: read once the watch is unlocked (until then waking on wrist
+     * raise stays on, its default), then followed – a change from the phone applies at once.
+     */
+    private fun followOptions() {
+        scope.launch {
+            options.values.collect { values -> wake.setWristRaise(values.getValue(LauncherOption.WRIST_RAISE)) }
+        }
     }
 }
