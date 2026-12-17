@@ -89,9 +89,16 @@ class HomeActivity : ComponentActivity() {
         app.homeInFront = false
     }
 
-    /** The app list; on a locked watch after the PIN (D35). */
-    private fun openApps() = gate.run {
-        if (backStack.size == 1 && backStack.last() == Route.Face) backStack.add(Route.Apps)
+    /**
+     * The app list. On a watch that needs the PIN the press only asks for it, and after it the watch stays on the face
+     * (owner, 17 Dec 2026: unlocking does nothing else); kept unlocked on the wrist, the list opens past the keyguard.
+     */
+    private fun openApps() {
+        if (app.lock.status.value.locked) {
+            gate.afterUnlock { }
+            return
+        }
+        gate.run { if (backStack.size == 1 && backStack.last() == Route.Face) backStack.add(Route.Apps) }
     }
 
     private fun toFace() {

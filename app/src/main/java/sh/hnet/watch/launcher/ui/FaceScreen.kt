@@ -91,6 +91,8 @@ fun FaceScreen(
     /** The watch is locked: the lock mark first (Settings SPEC §9 #8). */
     locked: Boolean,
     onLongPress: () -> Unit,
+    /** A tap on a watch that needs the PIN: it asks for the PIN instead of reaching the face (owner, 17 Dec 2026). */
+    onLockedTap: () -> Unit,
     /** A vertical drag starts on the face: down opens quick settings, up notifications (SPEC §3.1). */
     onDragStart: (down: Boolean) -> Unit,
     onDrag: (dy: Float) -> Unit,
@@ -137,7 +139,7 @@ fun FaceScreen(
                     if (started) currentDragEnd()
                 }
             }
-            .pointerInput(interactive) {
+            .pointerInput(interactive, locked) {
                 if (!interactive) return@pointerInput
                 detectTapGestures(
                     onLongPress = {
@@ -145,6 +147,10 @@ fun FaceScreen(
                         onLongPress()
                     },
                     onTap = { position ->
+                        if (locked) {
+                            onLockedTap()
+                            return@detectTapGestures
+                        }
                         // Faces react to taps through the wallpaper commands (androidx's engine handles COMMAND_TAP)
                         view.windowToken?.let { token ->
                             wallpaperManager.sendWallpaperCommand(token, WallpaperManager.COMMAND_TAP, position.x.toInt(), position.y.toInt(), 0, null)

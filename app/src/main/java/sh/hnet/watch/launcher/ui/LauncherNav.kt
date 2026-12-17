@@ -201,6 +201,8 @@ fun LauncherNav(
                 chargingRingVisible = chargingRing,
                 unread = anyUnread,
                 locked = lock.locked,
+                // Only the PIN, then the face as it was (owner, 17 Dec 2026)
+                onLockedTap = { gate.afterUnlock { } },
                 onLongPress = {
                     // The picker and the editor need the PIN on a locked watch (D35)
                     if (!openingPicker) gate.run {
