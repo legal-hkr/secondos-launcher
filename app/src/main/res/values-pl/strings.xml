@@ -68,4 +68,7 @@
     <string name="option_wrist_raise">Uniesienie nadgarstka</string>
     <string name="option_tap_to_wake">Dotknięcie ekranu</string>
     <string name="option_wakes_screen">Budzi ekran</string>
+
+    <!-- The greeting after the first run (watch link SPEC §3.6) -->
+    <string name="greeting_welcome">Witamy!</string>
 </resources>

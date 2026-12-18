@@ -2,18 +2,25 @@ package sh.hnet.watch.launcher
 
 import android.content.Intent
 import android.os.Bundle
+import android.provider.Settings
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.addCallback
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.core.content.edit
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.launch
 import sh.hnet.watch.launcher.device.WakeTarget
 import sh.hnet.watch.launcher.lock.UnlockGate
+import sh.hnet.watch.launcher.system.SettingKeys
+import sh.hnet.watch.launcher.ui.Greeting
 import sh.hnet.watch.launcher.ui.LauncherNav
 import sh.hnet.watch.launcher.ui.LauncherTheme
 import sh.hnet.watch.launcher.ui.PanelState
@@ -23,6 +30,12 @@ import sh.hnet.watch.launcher.ui.Route
 class HomeActivity : ComponentActivity() {
     private val backStack = mutableStateListOf<Route>(Route.Face)
     private val panels = PanelState()
+
+    // Opened for the power menu while the first run isn't over (Settings' first run is the home screen then): nothing but the menu, and gone with it
+    private var onlyPowerMenu = false
+
+    // The greeting after the first run is up ([EXTRA_WELCOME])
+    private var welcome by mutableStateOf(false)
     private val app get() = application as LauncherApplication
     // The system services exist only once the activity is attached
     private val gate by lazy { UnlockGate.of(this) }
@@ -38,11 +51,13 @@ class HomeActivity : ComponentActivity() {
                     panels = panels,
                     gate = gate,
                 )
+                if (welcome) Greeting { welcome = false }
             }
         }
         // Started by the crown's long press or Settings' "Zasilanie"; not again when the activity is only recreated
         if (savedInstanceState == null && intent?.action in POWER_MENU_ACTIONS) openPowerMenu()
         if (savedInstanceState == null && intent?.getBooleanExtra(EXTRA_UNLOCK, false) == true) gate.afterUnlock { }
+        greet(intent)
         // Back on the face does nothing (the home must not finish); NavDisplay handles it above the face
         onBackPressedDispatcher.addCallback(this) {}
         lifecycleScope.launch {
@@ -57,6 +72,9 @@ class HomeActivity : ComponentActivity() {
             }
         }
         lifecycleScope.launch {
+            snapshotFlow { Route.PowerMenu in backStack }.collect { open -> if (onlyPowerMenu && !open) finish() }
+        }
+        lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.CREATED) {
                 app.wake.wakes.collect { target -> if (target == WakeTarget.FACE) toFace() }
             }
@@ -65,9 +83,12 @@ class HomeActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        // The greeting is two seconds with nothing else: the crown's press (Home) waits it out
+        if (welcome) return
         when {
             intent.action in POWER_MENU_ACTIONS -> openPowerMenu()
             intent.getBooleanExtra(EXTRA_TO_FACE, false) -> toFace()
+            greet(intent) -> toFace()
             // A button with an app on a locked watch: only the PIN, then the face (owner, 17 Dec 2026)
             intent.getBooleanExtra(EXTRA_UNLOCK, false) -> {
                 toFace()
@@ -89,6 +110,12 @@ class HomeActivity : ComponentActivity() {
         app.lock.refresh()
     }
 
+    override fun onStop() {
+        super.onStop()
+        // Not seen any more (the screen off, another app): the greeting doesn't wait to finish over something else
+        welcome = false
+    }
+
     override fun onPause() {
         super.onPause()
         app.homeInFront = false
@@ -107,6 +134,19 @@ class HomeActivity : ComponentActivity() {
         if (backStack.size == 1 && backStack.last() == Route.Face) backStack.add(Route.Apps)
     }
 
+    /**
+     * The greeting, if [intent] asks for it: once on a watch's data – the home is made again with the intent it was
+     * started with (its state isn't kept), and that must not greet again.
+     */
+    private fun greet(intent: Intent?): Boolean {
+        if (intent?.getBooleanExtra(EXTRA_WELCOME, false) != true) return false
+        val prefs = getSharedPreferences("home", MODE_PRIVATE)
+        if (prefs.getBoolean(KEY_GREETED, false)) return false
+        prefs.edit { putBoolean(KEY_GREETED, true) }
+        welcome = true
+        return true
+    }
+
     private fun toFace() {
         panels.dismiss()
         backStack.retainAll(listOf(Route.Face))
@@ -114,6 +154,7 @@ class HomeActivity : ComponentActivity() {
 
     /** The power menu: the crown's long press arrives as the voice assistant (SecondOS's overlay, LOGIKA §18), Settings' "Zasilanie" as [ACTION_POWER_MENU]. */
     private fun openPowerMenu() {
+        onlyPowerMenu = Settings.Secure.getInt(contentResolver, SettingKeys.USER_SETUP_COMPLETE, 0) == 0
         if (backStack.lastOrNull() != Route.PowerMenu) backStack.add(Route.PowerMenu)
     }
 
@@ -128,6 +169,11 @@ class HomeActivity : ComponentActivity() {
 
         /** Show the face (waking after 30 s, SPEC §3.8). */
         const val EXTRA_TO_FACE = "sh.hnet.watch.launcher.extra.TO_FACE"
+
+        private const val KEY_GREETED = "greeted"
+
+        /** Greet over the face: Settings' first run ends with it on the home intent (watch link SPEC §3.6). */
+        const val EXTRA_WELCOME = "sh.hnet.watch.launcher.extra.WELCOME"
 
         /** Ask for the PIN and stay on the face (a button with an app on a locked watch, LOGIKA §22). */
         const val EXTRA_UNLOCK = "sh.hnet.watch.launcher.extra.UNLOCK"
