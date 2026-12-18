@@ -11,6 +11,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -43,6 +45,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -68,6 +71,10 @@ import sh.hnet.watch.launcher.device.MarksBand
 import sh.hnet.watch.launcher.face.FaceState
 import sh.hnet.watch.launcher.status.WatchStatus
 
+/** The playback mark's touch target (watch link SPEC §4.4). */
+private val PLAYBACK_TARGET_WIDTH = 48.dp
+private val PLAYBACK_TARGET_HEIGHT = 44.dp
+
 /** Battery level at or below which the low battery mark shows (SPEC §3.2.2). */
 private const val LOW_BATTERY = 15
 
@@ -90,6 +97,9 @@ fun FaceScreen(
     unread: Boolean,
     /** The watch is locked: the lock mark first (Settings SPEC §9 #8). */
     locked: Boolean,
+    /** Something is playing: the playback mark, which opens the playback screen (watch link SPEC §4.4). */
+    playing: Boolean,
+    onPlayback: () -> Unit,
     onLongPress: () -> Unit,
     /** A tap on a watch that needs the PIN: it asks for the PIN instead of reaching the face (owner, 17 Dec 2026). */
     onLockedTap: () -> Unit,
@@ -169,7 +179,8 @@ fun FaceScreen(
             }
         }
         val band = if (state is FaceState.Running) marksBand else MarksBand.TOP
-        StatusMarks(status, locked, band)
+        // On a locked watch a tap anywhere asks for the PIN: the mark is only a mark there
+        StatusMarks(status, locked, playing, band, onPlayback.takeIf { interactive && !locked })
         if (unread) UnreadDot(if (band == MarksBand.TOP) MarksBand.BOTTOM else MarksBand.TOP)
         ChargingRing(chargingRingVisible, status.batteryLevel)
     }
@@ -245,13 +256,18 @@ private fun FailedNote() {
     }
 }
 
-/** At most three marks by priority, in one row in the top or bottom band (SPEC §3.2.2); a locked watch's first. */
+/**
+ * At most three marks by priority, in one row in the top or bottom band (SPEC §3.2.2); a locked watch's first. The
+ * playback mark is a button too ([onPlayback]; watch link SPEC §4.4): its touch target, larger than the mark, lies
+ * over the face and takes the tap before it.
+ */
 @Composable
-private fun StatusMarks(status: WatchStatus, locked: Boolean, band: MarksBand) {
+private fun StatusMarks(status: WatchStatus, locked: Boolean, playing: Boolean, band: MarksBand, onPlayback: (() -> Unit)?) {
     val marks = buildList {
         if (locked) add(Mark.Locked)
         if (status.charging) add(Mark.Charging)
         if (!status.charging && status.batteryLevel <= LOW_BATTERY) add(Mark.Low)
+        if (playing) add(Mark.Playback)
         if (status.airplaneMode) add(Mark.Airplane)
         if (status.doNotDisturb) add(Mark.DoNotDisturb)
         if (status.batterySaver) add(Mark.BatterySaver)
@@ -270,7 +286,22 @@ private fun StatusMarks(status: WatchStatus, locked: Boolean, band: MarksBand) {
                     Mark.Charging -> stringResource(R.string.content_description_charging, percent(status.batteryLevel, locale))
                     else -> stringResource(mark.description)
                 }
-                Icon(painterResource(mark.icon), contentDescription = description, modifier = Modifier.size(13.dp), tint = color)
+                if (mark == Mark.Playback && onPlayback != null) {
+                    // The mark keeps its place in the row; the target around it is laid out past the row's bounds
+                    Box(Modifier.size(13.dp).wrapContentSize(unbounded = true)) {
+                        Box(
+                            Modifier
+                                .size(PLAYBACK_TARGET_WIDTH, PLAYBACK_TARGET_HEIGHT)
+                                .clickable(interactionSource = null, indication = null, role = Role.Button, onClick = onPlayback)
+                                .semantics { contentDescription = description },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(painterResource(mark.icon), contentDescription = null, modifier = Modifier.size(13.dp), tint = color)
+                        }
+                    }
+                } else {
+                    Icon(painterResource(mark.icon), contentDescription = description, modifier = Modifier.size(13.dp), tint = color)
+                }
                 if (mark == Mark.Charging) {
                     Text(percent(status.batteryLevel, locale), style = MaterialTheme.typography.labelSmall, color = color)
                 }
@@ -283,6 +314,7 @@ private enum class Mark(@param:DrawableRes val icon: Int, val description: Int) 
     Locked(R.drawable.ic_lock, R.string.content_description_locked),
     Charging(R.drawable.ic_bolt, R.string.content_description_charging),
     Low(R.drawable.ic_battery_alert, R.string.content_description_battery_low),
+    Playback(R.drawable.ic_play_arrow, R.string.playback_mark),
     Airplane(R.drawable.ic_flight, R.string.content_description_airplane),
     DoNotDisturb(R.drawable.ic_do_not_disturb_on, R.string.content_description_dnd),
     BatterySaver(R.drawable.ic_energy_savings_leaf, R.string.content_description_battery_saver),

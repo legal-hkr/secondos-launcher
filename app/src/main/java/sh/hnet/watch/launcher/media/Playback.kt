@@ -12,6 +12,7 @@ import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -21,11 +22,13 @@ import kotlinx.coroutines.flow.asStateFlow
  * What is being played, as the playback screen and the card show it (watch link SPEC §4.2, §4.3).
  *
  * @param fromPhone The bridge's session: what the phone plays
+ * @param linkLost The phone's playback as it was when the link went; what the phone does now isn't known
  * @param positionAt When [position] was true, in elapsed real time; the position counts on from there by [speed] while playing
  * @param volumeMax 0 when the volume can't be changed from here
  */
 class PlaybackInfo(
     val fromPhone: Boolean,
+    val linkLost: Boolean,
     val appName: String?,
     val appIcon: Bitmap?,
     val title: String?,
@@ -78,6 +81,26 @@ class Playback(private val context: Context) {
     /** Null while nothing plays or is paused. */
     val info: StateFlow<PlaybackInfo?> = _info.asStateFlow()
 
+    private val _startedAt = MutableStateFlow(0L)
+
+    /**
+     * When the playback last started (elapsed real time; 0 – not yet): it went on after nothing had played for as
+     * long as a paused playback's card stays ([PlaybackInfo.PAUSED_SHOWN_MS]). A new track, a player that stops for a
+     * moment between two tracks, going on after a shorter pause or the phone's link coming back is no start. The
+     * playback screen shows by itself from a start on (watch link SPEC §4.2.5; owner, 18 Dec 2026).
+     */
+    val startedAt: StateFlow<Long> = _startedAt.asStateFlow()
+
+    private val _dismissedStart = MutableStateFlow(0L)
+
+    /** The start ([startedAt]) whose playback screen the user left: not shown by itself again until the next start. */
+    val dismissedStart: StateFlow<Long> = _dismissedStart.asStateFlow()
+
+    /** The user left the playback screen. */
+    fun dismissStart() {
+        _dismissedStart.value = _startedAt.value
+    }
+
     // Main thread only
     private var listener: ComponentName? = null
     private val followed = HashMap<MediaSession.Token, Followed>()
@@ -101,6 +124,9 @@ class Playback(private val context: Context) {
     private var order: List<MediaSession.Token> = emptyList()
     private var current: MediaController? = null
 
+    /** Until when something was last playing (elapsed real time). */
+    private var lastActive = NEVER
+
     private val sessionsChanged = MediaSessionManager.OnActiveSessionsChangedListener { controllers -> follow(controllers.orEmpty()) }
 
     fun onListenerConnected(component: ComponentName) = main.post {
@@ -108,7 +134,8 @@ class Playback(private val context: Context) {
         try {
             manager.addOnActiveSessionsChangedListener(sessionsChanged, component, main)
             listener = component
-            follow(manager.getActiveSessions(component))
+            // What plays already when the launcher starts to follow (a new process, the listener back) didn't start now
+            follow(manager.getActiveSessions(component), counted = false)
         } catch (e: SecurityException) {
             Log.w(TAG, "Media sessions not followed: no access")
         }
@@ -121,7 +148,7 @@ class Playback(private val context: Context) {
         follow(emptyList())
     }
 
-    private fun follow(controllers: List<MediaController>) {
+    private fun follow(controllers: List<MediaController>, counted: Boolean = true) {
         val tokens = controllers.mapTo(HashSet()) { it.sessionToken }
         followed.entries.removeAll { (token, session) -> (token !in tokens).also { gone -> if (gone) session.controller.unregisterCallback(session.callback) } }
         for (controller in controllers) {
@@ -150,14 +177,29 @@ class Playback(private val context: Context) {
             }
         }
         order = controllers.map { it.sessionToken }
-        update()
+        update(counted)
     }
 
-    private fun update() {
+    private fun update(counted: Boolean = true) {
         val sessions = order.mapNotNull { followed[it] }
         val chosen = sessions.firstOrNull { active(it.state) } ?: sessions.firstOrNull { it.state?.state == PlaybackState.STATE_PAUSED }
         current = chosen?.controller
-        _info.value = chosen?.let(::info)
+        val before = _info.value
+        val now = chosen?.let(::info)
+        _info.value = now
+        // Until when something was last playing: until this change, if it played up to now. The phone's playback
+        // without the link counts as going on – the phone says what happened meanwhile when it is back (review: a
+        // walk out of range was a new start). Buffering and skipping are neither playing nor a pause (review)
+        val time = SystemClock.elapsedRealtime()
+        when {
+            before == null -> Unit
+            before.playing || before.linkLost -> lastActive = time
+            // Found paused, never seen playing: since its pause
+            lastActive == NEVER && !before.buffering -> lastActive = before.positionAt
+        }
+        if (now?.playing == true) {
+            if (!counted) lastActive = time else if (lastActive == NEVER || time - lastActive >= PlaybackInfo.PAUSED_SHOWN_MS) _startedAt.value = time
+        }
     }
 
     private fun active(state: PlaybackState?): Boolean = when (state?.state) {
@@ -173,8 +215,9 @@ class Playback(private val context: Context) {
         val fromPhone = controller.packageName == BRIDGE_PACKAGE
         val volume = controller.playbackInfo
         val actions = state.actions
+        val extras = if (fromPhone) controller.extras else null
         val appName = if (fromPhone) {
-            controller.extras?.getString(EXTRA_PHONE_APP_NAME)
+            extras?.getString(EXTRA_PHONE_APP_NAME)
         } else {
             try {
                 val pm = context.packageManager
@@ -185,6 +228,7 @@ class Playback(private val context: Context) {
         }
         return PlaybackInfo(
             fromPhone = fromPhone,
+            linkLost = extras?.getBoolean(EXTRA_PHONE_AWAY) == true,
             appName = appName,
             appIcon = session.icon,
             title = (metadata?.getText(MediaMetadata.METADATA_KEY_DISPLAY_TITLE) ?: metadata?.getText(MediaMetadata.METADATA_KEY_TITLE))?.toString()?.takeIf { it.isNotBlank() },
@@ -215,7 +259,7 @@ class Playback(private val context: Context) {
         main.post {
             val controller = current
             // The control's name only: nothing of what is played
-            Log.i(TAG, "Control $name: ${if (controller != null) "to ${controller.packageName}" else "no session"}")
+            Log.i(TAG, "Control $name: ${if (controller != null) "to the session" else "no session"}")
             controller?.let(action)
         }
     }
@@ -225,9 +269,13 @@ class Playback(private val context: Context) {
 
     private companion object {
         const val TAG = "Playback"
+        const val NEVER = Long.MIN_VALUE
         const val BRIDGE_PACKAGE = "sh.hnet.watch.bridge"
 
         /** The phone app's name in the bridge's session (its `PhoneMedia`). */
         const val EXTRA_PHONE_APP_NAME = "sh.hnet.watch.bridge.media.app"
+
+        /** The bridge's session without the link to the phone (its `PhoneMedia`). */
+        const val EXTRA_PHONE_AWAY = "sh.hnet.watch.bridge.media.away"
     }
 }

@@ -60,6 +60,7 @@ import sh.hnet.watch.launcher.lock.UnlockGate
 import sh.hnet.watch.launcher.notifications.NotificationEntry
 import sh.hnet.watch.launcher.notifications.NotificationItem
 import sh.hnet.watch.launcher.notifications.forLockedWatch
+import sh.hnet.watch.launcher.settings.LauncherOption
 
 /** The launcher's screens above the face (SPEC §3); the face is the root of the back stack. */
 sealed interface Route {
@@ -191,6 +192,21 @@ fun LauncherNav(
         }
     }
 
+    // The playback screen shows by itself from a start on (watch link SPEC §4.2.5; owner, 18 Dec 2026), until the user
+    // leaves it: then not again before the next start. Over the launcher's other screens too (owner), but not over the
+    // power menu, the keyboard, the flashlight or the faces; behind another app it waits for the launcher to be back.
+    // Put away by the watch itself (a lock), it is back. With the screen off it doesn't wake the watch. Not on a locked
+    // watch: nothing appears before the PIN.
+    val startedAt by app.playback.startedAt.collectAsState()
+    val dismissedStart by app.playback.dismissedStart.collectAsState()
+    val optionValues by app.optionValues.collectAsState()
+    val homeFront by app.homeFront.collectAsState()
+    val autoShowBlocked = lock.locked || backStack.any { it is Route.PowerMenu || it is Route.Reply || it is Route.Flashlight || it is Route.Picker || it is Route.AllFaces }
+    val autoShowNow = app.playbackTakesFace(startedAt, dismissedStart, optionValues, playingShown != null) && screenOn && homeFront && !autoShowBlocked
+    LaunchedEffect(autoShowNow, Route.Playback in backStack) {
+        if (autoShowNow && Route.Playback !in backStack) backStack.add(Route.Playback)
+    }
+
     // An action of a phone notification: waiting for the phone's answer, then what it said ([BridgeContract]'s results)
     var phoneActionRunning by remember { mutableStateOf(false) }
     var phoneActionResult by remember { mutableStateOf<Int?>(null) }
@@ -256,6 +272,8 @@ fun LauncherNav(
                 chargingRingVisible = chargingRing,
                 unread = anyUnread,
                 locked = lock.locked,
+                playing = playingShown?.playing == true,
+                onPlayback = { if (Route.Playback !in backStack) backStack.add(Route.Playback) },
                 // Only the PIN, then the face as it was (owner, 17 Dec 2026)
                 onLockedTap = { gate.afterUnlock { } },
                 onLongPress = {
@@ -364,7 +382,11 @@ fun LauncherNav(
 
             if (backStack.size > 1) NavDisplay(
                 backStack = backStack,
-                onBack = { backStack.removeLastOrNull() },
+                onBack = {
+                    // Left by the user: the playback screen doesn't show by itself again before the next start
+                    if (backStack.lastOrNull() == Route.Playback) app.playback.dismissStart()
+                    backStack.removeLastOrNull()
+                },
                 sceneStrategies = listOf(rememberSwipeDismissableSceneStrategy()),
                 entryProvider = entryProvider {
                     // Under the screens above it, the real face (below the NavDisplay) shows through while Back is swiped

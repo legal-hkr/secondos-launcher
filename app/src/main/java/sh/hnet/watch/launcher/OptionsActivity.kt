@@ -79,12 +79,14 @@ private fun OptionsNav(onFinish: () -> Unit) {
                                 visibleFaces = faces.count { it.id == faceState.face || isVisible(it.id) },
                                 wristRaise = values.getValue(LauncherOption.WRIST_RAISE),
                                 tapToWake = values.getValue(LauncherOption.TAP_TO_WAKE),
+                                playbackAutoShow = values.getValue(LauncherOption.PLAYBACK_AUTO_SHOW),
                             ),
                             onButton = { backStack.add(OptionsRoute.Button(it)) },
                             onFaces = { backStack.add(OptionsRoute.Faces) },
                             // In the app's scope: leaving the page must not cut the write or the bridge's notice (review)
                             onWristRaise = { on -> app.scope.launch { app.options.set(LauncherOption.WRIST_RAISE, on) } },
                             onTapToWake = { on -> app.scope.launch { app.options.set(LauncherOption.TAP_TO_WAKE, on) } },
+                            onPlaybackAutoShow = { on -> app.scope.launch { app.options.set(LauncherOption.PLAYBACK_AUTO_SHOW, on) } },
                         )
                     }
                 }

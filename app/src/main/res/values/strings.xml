@@ -68,6 +68,8 @@
     <string name="option_wrist_raise">Wrist raise</string>
     <string name="option_tap_to_wake">Screen tap</string>
     <string name="option_wakes_screen">Wakes the screen</string>
+    <string name="option_playback_screen">Playback screen</string>
+    <string name="option_appears_on_its_own">Appears on its own</string>
 
     <!-- Notifications from the phone (SPEC §3.7.7) -->
     <string name="phone_not_connected">Phone – not connected</string>
@@ -88,4 +90,5 @@
     <string name="playback_pause">Pause</string>
     <string name="playback_next">Next</string>
     <string name="playback_volume">Phone volume</string>
+    <string name="playback_mark">Playing</string>
 </resources>

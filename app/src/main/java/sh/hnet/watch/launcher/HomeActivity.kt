@@ -76,7 +76,9 @@ class HomeActivity : ComponentActivity() {
         }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.CREATED) {
-                app.wake.wakes.collect { target -> if (target == WakeTarget.FACE) toFace() }
+                // After a sleep the watch wakes on the face – or on the playback screen that stands in its place: kept
+                // where it was, not put away and brought back (owner's test: it grew over the face at every wake)
+                app.wake.wakes.collect { target -> if (target == WakeTarget.FACE) toFace(keepPlayback = Route.Playback in backStack && !app.lock.status.value.locked && app.playbackTakesFace()) }
             }
         }
     }
@@ -99,6 +101,8 @@ class HomeActivity : ComponentActivity() {
                 // to front from behind another app, as Launcher3 tells it): on the face the app list, elsewhere
                 // the face. From another app: the face.
                 val alreadyHere = hasWindowFocus() && (intent.flags and Intent.FLAG_ACTIVITY_BROUGHT_TO_FRONT) == 0
+                // Left by the user with the crown: the playback screen doesn't show by itself again before the next start
+                if (alreadyHere && backStack.lastOrNull() == Route.Playback) app.playback.dismissStart()
                 if (alreadyHere && backStack.size == 1 && panels.panel == null) openApps() else toFace()
             }
         }
@@ -147,9 +151,9 @@ class HomeActivity : ComponentActivity() {
         return true
     }
 
-    private fun toFace() {
+    private fun toFace(keepPlayback: Boolean = false) {
         panels.dismiss()
-        backStack.retainAll(listOf(Route.Face))
+        backStack.retainAll { it == Route.Face || keepPlayback && it == Route.Playback }
     }
 
     /** The power menu: the crown's long press arrives as the voice assistant (SecondOS's overlay, LOGIKA §18), Settings' "Zasilanie" as [ACTION_POWER_MENU]. */

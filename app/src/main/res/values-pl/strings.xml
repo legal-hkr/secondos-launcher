@@ -68,6 +68,8 @@
     <string name="option_wrist_raise">Uniesienie nadgarstka</string>
     <string name="option_tap_to_wake">Dotknięcie ekranu</string>
     <string name="option_wakes_screen">Budzi ekran</string>
+    <string name="option_playback_screen">Ekran odtwarzania</string>
+    <string name="option_appears_on_its_own">Pojawia się sam</string>
 
     <!-- Notifications from the phone (SPEC §3.7.7) -->
     <string name="phone_not_connected">Telefon – brak połączenia</string>
@@ -87,4 +89,5 @@
     <string name="playback_pause">Wstrzymaj</string>
     <string name="playback_next">Następny</string>
     <string name="playback_volume">Głośność telefonu</string>
+    <string name="playback_mark">Odtwarzanie</string>
 </resources>

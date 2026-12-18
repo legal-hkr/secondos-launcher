@@ -30,17 +30,18 @@ import sh.hnet.watch.launcher.R
 import sh.hnet.watch.launcher.apps.AppEntry
 import sh.hnet.watch.launcher.device.ButtonPosition
 
-/** What the options screen shows: each button's app (null – "Brak"), the visible faces, the two ways to wake. */
+/** What the options screen shows: each button's app (null – "Brak"), the visible faces, the two ways to wake, the playback screen appearing by itself. */
 class OptionsState(
     val buttons: Map<ButtonPosition, AppEntry?>,
     val visibleFaces: Int,
     val wristRaise: Boolean,
     val tapToWake: Boolean,
+    val playbackAutoShow: Boolean,
 )
 
 /**
  * The launcher's options (SPEC §3.9, board 18; watch-link handoff W10): the buttons, the faces, waking by the wrist and
- * by a touch. Opened from Settings' "Ekran główny" (LOGIKA §21). The screen timeout is in Settings' Display.
+ * by a touch, the playback screen appearing by itself. Opened from Settings' "Ekran główny" (LOGIKA §21). The screen timeout is in Settings' Display.
  */
 @Composable
 fun OptionsScreen(
@@ -49,6 +50,7 @@ fun OptionsScreen(
     onFaces: () -> Unit,
     onWristRaise: (Boolean) -> Unit,
     onTapToWake: (Boolean) -> Unit,
+    onPlaybackAutoShow: (Boolean) -> Unit,
 ) {
     val listState = rememberTransformingLazyColumnState()
     val spec = rememberTransformationSpec()
@@ -99,6 +101,16 @@ fun OptionsScreen(
                         transformation = SurfaceTransformation(spec),
                         secondaryLabel = { Text(stringResource(R.string.option_wakes_screen), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         label = { Text(stringResource(R.string.option_tap_to_wake), maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    )
+                }
+                item {
+                    SwitchButton(
+                        checked = state.playbackAutoShow,
+                        onCheckedChange = onPlaybackAutoShow,
+                        modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                        transformation = SurfaceTransformation(spec),
+                        secondaryLabel = { Text(stringResource(R.string.option_appears_on_its_own), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        label = { Text(stringResource(R.string.option_playback_screen), maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     )
                 }
             }

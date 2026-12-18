@@ -95,7 +95,8 @@ fun PlaybackScreen(info: PlaybackInfo, playback: Playback, phoneAway: Boolean, c
             value = SystemClock.elapsedRealtime()
         }
     }
-    val position = info.positionAt(now)
+    // Never before the state itself: the first frame after a change still has the clock of the one before (review)
+    val position = info.positionAt(now.coerceAtLeast(info.positionAt))
     val latest by rememberUpdatedState(info)
 
     // The crown: the volume, one step a notch's worth; its indicator shows while turning and for a moment after (§4.2.3)
@@ -186,7 +187,7 @@ fun PlaybackScreen(info: PlaybackInfo, playback: Playback, phoneAway: Boolean, c
             // The component reads its progress in a function it keeps from its first composition: what that reads must
             // be state, or the arc never moves again (owner's test: it "lived a life of its own")
             CircularProgressIndicator(
-                progress = { latest.positionAt(now).toFloat() / latest.duration.coerceAtLeast(1) },
+                progress = { latest.positionAt(now.coerceAtLeast(latest.positionAt)).toFloat() / latest.duration.coerceAtLeast(1) },
                 modifier = Modifier.fillMaxSize(),
                 startAngle = PROGRESS_START,
                 endAngle = PROGRESS_END,

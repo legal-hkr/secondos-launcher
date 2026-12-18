@@ -1,5 +1,6 @@
 package sh.hnet.watch.launcher
 
+import android.os.SystemClock
 import android.app.ActivityManager
 import android.app.Application
 import android.content.BroadcastReceiver
@@ -102,9 +103,29 @@ class LauncherApplication : Application() {
 
     private val homeActivity by lazy { ComponentName(this, HomeActivity::class.java) }
 
+    /**
+     * The playback screen stands in the face's place (watch link SPEC §4.2.5; owner, 18 Dec 2026): the option is on and
+     * the playback that started wasn't left by the user. The options not read yet (the watch not unlocked since it
+     * started): not shown.
+     */
+    fun playbackTakesFace(
+        startedAt: Long = playback.startedAt.value,
+        dismissedStart: Long = playback.dismissedStart.value,
+        options: Map<LauncherOption, Boolean>? = optionValues.value,
+        shown: Boolean = playback.info.value?.shownAt(SystemClock.elapsedRealtime()) == true,
+    ): Boolean = options?.get(LauncherOption.PLAYBACK_AUTO_SHOW) == true && startedAt != 0L && startedAt != dismissedStart && shown
+
+    private val _homeFront = MutableStateFlow(false)
+
+    /** The home activity is in front (resumed), to follow. */
+    val homeFront: StateFlow<Boolean> = _homeFront.asStateFlow()
+
     /** The home activity is in front (resumed). */
-    @Volatile
-    var homeInFront = false
+    var homeInFront: Boolean
+        get() = _homeFront.value
+        set(value) {
+            _homeFront.value = value
+        }
 
     override fun onCreate() {
         super.onCreate()
