@@ -55,13 +55,14 @@ fun setWallpaper(context: Context, component: ComponentName) {
 }
 
 /**
- * Turns off what AOSP's SystemUI would show over the watch (LOGIKA §11, variant B): its shade, icons, heads-up and clock; with them quick settings, system icons and the notification shade (`StatusBarManager.disable`/`disable2`, hidden; `STATUS_BAR`). The flags last as long as the launcher's process, which is persistent.
+ * Turns off what AOSP's SystemUI would show over the watch (LOGIKA §11, variant B): its shade, icons and clock; with them quick settings, system icons and the notification shade (`StatusBarManager.disable`/`disable2`, hidden; `STATUS_BAR`). The flags last as long as the launcher's process, which is persistent.
  */
 fun disableSystemBars(context: Context): Boolean = attempt("StatusBarManager.disable") {
     val manager = context.getSystemService(StatusBarManager::class.java) ?: return false
     manager.disable(
-        StatusBarManager.DISABLE_EXPAND or StatusBarManager.DISABLE_NOTIFICATION_ICONS or StatusBarManager.DISABLE_NOTIFICATION_ALERTS or
-            StatusBarManager.DISABLE_SYSTEM_INFO or StatusBarManager.DISABLE_CLOCK,
+        // Not DISABLE_NOTIFICATION_ALERTS: with it Android plays no sound or vibration for any notification
+        // (`NotificationManagerService.disableNotificationEffects`); heads-up is off by `def_heads_up_enabled`
+        StatusBarManager.DISABLE_EXPAND or StatusBarManager.DISABLE_NOTIFICATION_ICONS or StatusBarManager.DISABLE_SYSTEM_INFO or StatusBarManager.DISABLE_CLOCK,
     )
     manager.disable2(StatusBarManager.DISABLE2_QUICK_SETTINGS or StatusBarManager.DISABLE2_SYSTEM_ICONS or StatusBarManager.DISABLE2_NOTIFICATION_SHADE)
 }
