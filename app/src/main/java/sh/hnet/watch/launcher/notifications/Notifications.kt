@@ -17,6 +17,11 @@ import androidx.core.app.NotificationCompat
 import androidx.core.os.BundleCompat
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import android.app.RemoteInput
+import android.content.Intent
+import android.os.Handler
+import android.os.Looper
+import sh.hnet.watch.launcher.device.BridgeContract
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -26,8 +31,11 @@ import sh.hnet.watch.launcher.system.LockscreenVisibility
 
 private const val TAG = "Notifications"
 
-/** A notification's action as a button (SPEC §3.7.3). */
-data class NotificationAction(val title: String, val icon: Icon?, val intent: PendingIntent)
+/** A notification's action as a button (SPEC §3.7.3). [reply]: it takes a text first. */
+data class NotificationAction(val title: String, val icon: Icon?, val intent: PendingIntent, val reply: ReplyInput? = null)
+
+/** What a reply takes (the action's `RemoteInput`): one of the app's own suggestions, or with [freeForm] any text. */
+data class ReplyInput(val resultKey: String, val choices: List<String>, val freeForm: Boolean)
 
 /** A notification as the list and its screen show it (LOGIKA §15). */
 data class NotificationItem(
@@ -184,9 +192,28 @@ class Notifications(private val context: Context) {
         )
     }
 
-    /** Runs a notification's intent (content or action); false when it was canceled meanwhile. */
+    /** Runs a notification's content intent; false when it was canceled meanwhile. */
     fun send(intent: PendingIntent): Boolean = try {
         intent.send()
+        true
+    } catch (e: PendingIntent.CanceledException) {
+        false
+    }
+
+    /**
+     * Runs an action, with [text] for a reply (handed over as Android's shade does, `RemoteInput`); false when it was
+     * canceled meanwhile. [onResult]: called on the main thread with the result code the intent's receiver set – the
+     * bridge sets what the phone answered for a phone notification's action ([BridgeContract]).
+     */
+    fun run(action: NotificationAction, text: String? = null, onResult: ((Int) -> Unit)? = null): Boolean = try {
+        val fillIn = Intent()
+        val reply = action.reply
+        if (reply != null && text != null) {
+            RemoteInput.addResultsToIntent(arrayOf(RemoteInput.Builder(reply.resultKey).build()), fillIn, Bundle().apply { putCharSequence(reply.resultKey, text) })
+            RemoteInput.setResultsSource(fillIn, if (text in reply.choices) RemoteInput.SOURCE_CHOICE else RemoteInput.SOURCE_FREE_FORM_INPUT)
+        }
+        val finished = onResult?.let { result -> PendingIntent.OnFinished { _, _, code, _, _ -> result(code) } }
+        action.intent.send(context, 0, fillIn, finished, Handler(Looper.getMainLooper()))
         true
     } catch (e: PendingIntent.CanceledException) {
         false
@@ -235,6 +262,21 @@ class Notifications(private val context: Context) {
 
     private fun Notification.isGroupSummaryOf(): Boolean = flags and Notification.FLAG_GROUP_SUMMARY != 0
 
+    /** An action as a button, or null for one the watch can't run: no intent, or an input that isn't text. */
+    private fun action(action: Notification.Action): NotificationAction? {
+        val intent = action.actionIntent ?: return null
+        val inputs = action.remoteInputs.orEmpty()
+        val reply = if (inputs.isEmpty()) {
+            null
+        } else {
+            val input = inputs.firstOrNull { !it.isDataOnly } ?: return null
+            val choices = input.choices.orEmpty().map { it.toString() }.filter { it.isNotBlank() }
+            if (choices.isEmpty() && !input.allowFreeFormInput) return null
+            ReplyInput(input.resultKey, choices, input.allowFreeFormInput)
+        }
+        return NotificationAction(action.title?.toString().orEmpty(), action.getIcon(), intent, reply)
+    }
+
     private fun toItem(sbn: StatusBarNotification, ranking: NotificationListenerService.Ranking?): NotificationItem {
         val n = sbn.notification
         val extras: Bundle = n.extras
@@ -269,9 +311,7 @@ class Notifications(private val context: Context) {
             fullText = messages?.takeIf { it.isNotBlank() } ?: big ?: text,
             ongoing = n.flags and Notification.FLAG_ONGOING_EVENT != 0 || n.flags and Notification.FLAG_NO_CLEAR != 0,
             clearable = sbn.isClearable,
-            // Replying isn't there yet: actions with a RemoteInput stay hidden (SPEC §3.7.3)
-            actions = n.actions.orEmpty().filter { it.remoteInputs.isNullOrEmpty() && it.actionIntent != null }
-                .map { NotificationAction(it.title?.toString().orEmpty(), it.getIcon(), it.actionIntent) },
+            actions = n.actions.orEmpty().mapNotNull(::action),
             contentIntent = n.contentIntent,
             autoCancel = n.flags and Notification.FLAG_AUTO_CANCEL != 0,
             hasPicture = extras.containsKey(Notification.EXTRA_PICTURE),

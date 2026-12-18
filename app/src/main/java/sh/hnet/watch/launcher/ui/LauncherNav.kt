@@ -1,6 +1,9 @@
 package sh.hnet.watch.launcher.ui
 
 import android.content.ActivityNotFoundException
+import androidx.compose.runtime.produceState
+import sh.hnet.watch.launcher.notifications.NotificationAction
+import sh.hnet.watch.launcher.device.BridgeContract
 import android.content.Intent
 import android.graphics.Bitmap
 import android.os.SystemClock
@@ -70,6 +73,9 @@ sealed interface Route {
     data object PowerMenu : Route
     data class Notification(val key: String) : Route
     data class NotificationGroup(val groupKey: String) : Route
+
+    /** Replying with the action at [action] of the notification [key], the one named [title]. */
+    data class Reply(val key: String, val action: Int, val title: String) : Route
 }
 
 /** How long the charging ring shows (SPEC §3.2.4). */
@@ -166,6 +172,36 @@ fun LauncherNav(
     val appIcon = { packageName: String -> app.apps.packageIcon(packageName) }
     val haptics = LocalHapticFeedback.current
     var cantOpen by remember { mutableStateOf(false) }
+
+    // An action of a phone notification: waiting for the phone's answer, then what it said ([BridgeContract]'s results)
+    var phoneActionRunning by remember { mutableStateOf(false) }
+    var phoneActionResult by remember { mutableStateOf<Int?>(null) }
+
+    /**
+     * Runs [action] of [item], with [text] for a reply. A watch app's action runs and the notification's screens close
+     * (as before); a phone notification's waits for the phone: done or to be opened there, the screens close under the
+     * pop-up; not done, they stay.
+     */
+    fun runAction(item: NotificationItem, action: NotificationAction, text: String?) {
+        fun leave() = backStack.removeAll { it is Route.Notification && it.key == item.key || it is Route.Reply && it.key == item.key }
+        if (!item.fromPhone) {
+            app.notifications.run(action, text)
+            leave()
+            return
+        }
+        // One at a time: a second tap before the buttons are drawn disabled
+        if (phoneActionRunning) return
+        phoneActionRunning = true
+        val sent = app.notifications.run(action, text) { code ->
+            phoneActionRunning = false
+            phoneActionResult = code
+            if (code == BridgeContract.ACTION_DONE || code == BridgeContract.ACTION_OPEN_ON_PHONE) leave()
+        }
+        if (!sent) {
+            phoneActionRunning = false
+            phoneActionResult = BridgeContract.ACTION_FAILED
+        }
+    }
     /** Starts an activity; false when there is none to start (the persistent process must not crash on it). */
     fun tryStart(intent: Intent): Boolean = try {
         context.startActivity(intent)
@@ -397,20 +433,48 @@ fun LauncherNav(
                                 picture = { app.notifications.picture(item.key) },
                                 // Reached only after the PIN on a locked watch (the face comes back as the screen
                                 // goes off); gated still, as everything acting on a notification (D35)
-                                onAction = { intent, open ->
+                                onOpen = { intent ->
                                     gate.run {
                                         app.notifications.send(intent)
                                         // Opened: an auto-cancel notification goes, as SystemUI does on a tap
-                                        if (open && item.autoCancel) app.notifications.commitDismiss(listOf(item.key))
+                                        if (item.autoCancel) app.notifications.commitDismiss(listOf(item.key))
                                         backStack.remove(route)
                                     }
                                 },
+                                onAction = { action ->
+                                    gate.run {
+                                        // A reply asks for its text first
+                                        if (action.reply != null) backStack.add(Route.Reply(item.key, item.actions.indexOf(action), action.title)) else runAction(item, action, null)
+                                    }
+                                },
+                                // The phone's actions need the phone (SPEC §3.7.7), one at a time
+                                actionsEnabled = !item.fromPhone || (phoneConnected != false && !phoneActionRunning),
                                 onDismiss = {
                                     gate.run {
                                         app.notifications.commitDismiss(listOf(item.key))
                                         backStack.remove(route)
                                     }
                                 },
+                            )
+                        }
+                    }
+                    entry<Route.Reply> { route ->
+                        val item = items.firstOrNull { it.key == route.key }
+                        // The same action still: one that took its place meanwhile doesn't get the text (review)
+                        val action = item?.actions?.getOrNull(route.action)?.takeIf { it.title == route.title }
+                        val reply = action?.reply
+                        if (item == null || action == null || reply == null) {
+                            // The notification is gone, or it changed and the action with it
+                            LaunchedEffect(Unit) { backStack.remove(route) }
+                        } else {
+                            // The phone's quick replies for any reply that takes free text (D43), read as the screen opens
+                            val quickReplies by produceState(emptyList<String>(), route) { value = app.phone.quickReplies() }
+                            ReplyScreen(
+                                title = item.title,
+                                reply = reply,
+                                quickReplies = quickReplies,
+                                enabled = !item.fromPhone || (phoneConnected != false && !phoneActionRunning),
+                                onSend = { text -> gate.run { runAction(item, action, text) } },
                             )
                         }
                     }
@@ -425,6 +489,9 @@ fun LauncherNav(
                 },
             )
             CantOpenPopup(cantOpen) { cantOpen = false }
+            DoneOnPhonePopup(phoneActionResult == BridgeContract.ACTION_DONE) { phoneActionResult = null }
+            OpenOnPhonePopup(phoneActionResult == BridgeContract.ACTION_OPEN_ON_PHONE) { phoneActionResult = null }
+            NotDoneOnPhonePopup(phoneActionResult != null && phoneActionResult != BridgeContract.ACTION_DONE && phoneActionResult != BridgeContract.ACTION_OPEN_ON_PHONE) { phoneActionResult = null }
         }
     }
 }

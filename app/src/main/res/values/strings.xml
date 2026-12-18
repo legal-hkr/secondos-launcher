@@ -72,6 +72,11 @@
     <!-- Notifications from the phone (SPEC §3.7.7) -->
     <string name="phone_not_connected">Phone – not connected</string>
     <string name="label_from_phone">From the phone</string>
+    <string name="msg_done_on_phone">Done on phone</string>
+    <string name="msg_open_on_phone">Open on phone</string>
+    <string name="error_not_done_on_phone">Not done on phone</string>
+    <string name="label_reply">Reply</string>
+    <string name="button_keyboard">Keyboard</string>
 
     <!-- The greeting after the first run (watch link SPEC §3.6) -->
     <string name="greeting_welcome">Welcome!</string>

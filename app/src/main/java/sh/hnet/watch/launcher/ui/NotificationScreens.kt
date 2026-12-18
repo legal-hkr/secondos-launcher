@@ -1,6 +1,10 @@
 package sh.hnet.watch.launcher.ui
 
 import android.app.PendingIntent
+import sh.hnet.watch.launcher.notifications.ReplyInput
+import sh.hnet.watch.launcher.notifications.NotificationAction
+import android.view.inputmethod.EditorInfo
+import android.text.InputType
 import android.graphics.Bitmap
 import android.graphics.drawable.Drawable
 import android.text.format.DateUtils
@@ -242,9 +246,12 @@ fun NotificationScreen(
     item: NotificationItem,
     appIcon: (String) -> Drawable?,
     picture: suspend () -> Bitmap?,
-    /** An action's intent, or the content's (open = true). */
-    onAction: (PendingIntent, Boolean) -> Unit,
+    /** The content's intent: a tap on the text, or Open. */
+    onOpen: (PendingIntent) -> Unit,
+    onAction: (NotificationAction) -> Unit,
     onDismiss: () -> Unit,
+    /** The actions can't run now: the phone isn't connected (SPEC §3.7.7), or one of them is waiting for the phone's answer. */
+    actionsEnabled: Boolean = true,
 ) {
     val state = rememberTransformingLazyColumnState()
     val spec = rememberTransformationSpec()
@@ -281,7 +288,7 @@ fun NotificationScreen(
                             style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier
                                 .transformedHeight(this, spec)
-                                .then(if (content != null) Modifier.clickable { onAction(content, true) } else Modifier),
+                                .then(if (content != null) Modifier.clickable { onOpen(content) } else Modifier),
                         )
                     }
                 }
@@ -297,22 +304,76 @@ fun NotificationScreen(
                 }
                 items(item.actions) { action ->
                     Button(
-                        onClick = { onAction(action.intent, false) },
+                        onClick = { onAction(action) },
+                        enabled = actionsEnabled,
                         modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
                         transformation = SurfaceTransformation(spec),
                         colors = ButtonDefaults.filledTonalButtonColors(),
-                        label = { Text(action.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                        // Without an icon a button's text is centered (Wear M3); it is only when the text takes the button's width
+                        label = { Text(action.title, Modifier.fillMaxWidth(), maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     )
                 }
                 item.contentIntent?.let { intent ->
                     item {
                         Button(
-                            onClick = { onAction(intent, true) },
+                            onClick = { onOpen(intent) },
                             modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
                             transformation = SurfaceTransformation(spec),
                             colors = ButtonDefaults.filledTonalButtonColors(),
                             icon = { AppIcon(item, appIcon, Modifier.size(ButtonDefaults.IconSize)) },
                             label = { Text(stringResource(R.string.button_open)) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Replying to a notification (LOGIKA-3 D66): under the conversation's name the texts to send with one tap – the app's
+ * own suggestions, then the phone's quick replies – and the keyboard last. The quick replies and the keyboard only
+ * where the app takes any text. A tap sends at once.
+ */
+@Composable
+fun ReplyScreen(title: String, reply: ReplyInput, quickReplies: List<String>, enabled: Boolean, onSend: (String) -> Unit) {
+    val state = rememberTransformingLazyColumnState()
+    val spec = rememberTransformationSpec()
+    val entry = remember { TextEntryState() }
+    val hint = stringResource(R.string.label_reply)
+    val entrySpec = remember(hint) {
+        TextEntrySpec(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_SHORT_MESSAGE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES, EditorInfo.IME_ACTION_SEND, hint)
+    }
+    // The app's suggestions first; a quick reply that says the same isn't listed twice
+    val texts = remember(reply, quickReplies) { (reply.choices + if (reply.freeForm) quickReplies else emptyList()).distinct() }
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        ScreenScaffold(scrollState = state, contentPadding = roundListPadding(), timeText = { TimeText() }) { padding ->
+            TransformingLazyColumn(state = state, contentPadding = padding) {
+                item {
+                    ListHeader(modifier = Modifier.transformedHeight(this, spec), transformation = SurfaceTransformation(spec)) {
+                        Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                items(texts) { text ->
+                    Button(
+                        onClick = { onSend(text) },
+                        enabled = enabled,
+                        modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                        transformation = SurfaceTransformation(spec),
+                        colors = ButtonDefaults.filledTonalButtonColors(),
+                        label = { Text(text, Modifier.fillMaxWidth(), maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    )
+                }
+                if (reply.freeForm) {
+                    item {
+                        Button(
+                            onClick = { entry.open("") },
+                            enabled = enabled,
+                            modifier = Modifier.fillMaxWidth().transformedHeight(this, spec).textEntry(entry, entrySpec) { typed -> typed.trim().takeIf { it.isNotEmpty() }?.let(onSend) },
+                            transformation = SurfaceTransformation(spec),
+                            colors = ButtonDefaults.filledTonalButtonColors(),
+                            icon = { Icon(painterResource(R.drawable.ic_keyboard), contentDescription = null) },
+                            label = { Text(stringResource(R.string.button_keyboard)) },
                         )
                     }
                 }
