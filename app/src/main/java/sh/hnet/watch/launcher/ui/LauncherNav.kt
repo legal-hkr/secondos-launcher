@@ -1,6 +1,7 @@
 package sh.hnet.watch.launcher.ui
 
 import android.content.ActivityNotFoundException
+import sh.hnet.watch.launcher.media.PlaybackInfo
 import androidx.compose.runtime.produceState
 import sh.hnet.watch.launcher.notifications.NotificationAction
 import sh.hnet.watch.launcher.device.BridgeContract
@@ -76,6 +77,7 @@ sealed interface Route {
 
     /** Replying with the action at [action] of the notification [key], the one named [title]. */
     data class Reply(val key: String, val action: Int, val title: String) : Route
+    data object Playback : Route
 }
 
 /** How long the charging ring shows (SPEC §3.2.4). */
@@ -172,6 +174,22 @@ fun LauncherNav(
     val appIcon = { packageName: String -> app.apps.packageIcon(packageName) }
     val haptics = LocalHapticFeedback.current
     var cantOpen by remember { mutableStateOf(false) }
+
+    // What is played, while there is something to show: playing, or paused for less than a minute (D71). The minute
+    // is counted again when the screen comes on – nothing counts while the watch sleeps
+    val playing by app.playback.info.collectAsState()
+    val playingShown by produceState<PlaybackInfo?>(null, playing, screenOn) {
+        val now = playing
+        if (now == null || !now.shownAt(SystemClock.elapsedRealtime())) {
+            value = null
+            return@produceState
+        }
+        value = now
+        if (!now.playing && !now.buffering) {
+            delay((now.positionAt + PlaybackInfo.PAUSED_SHOWN_MS - SystemClock.elapsedRealtime()).coerceAtLeast(0))
+            value = null
+        }
+    }
 
     // An action of a phone notification: waiting for the phone's answer, then what it said ([BridgeContract]'s results)
     var phoneActionRunning by remember { mutableStateOf(false) }
@@ -335,6 +353,9 @@ fun LauncherNav(
                                 gate = gate,
                                 // Not known yet (the bridge not asked, a new process): nothing said
                                 phoneAway = phoneConnected == false,
+                                playing = playingShown,
+                                playback = app.playback,
+                                onOpenPlayback = { if (Route.Playback !in backStack) backStack.add(Route.Playback) },
                             )
                         }
                     }
@@ -478,6 +499,23 @@ fun LauncherNav(
                             )
                         }
                     }
+                    entry<Route.Playback> {
+                        // The last thing shown stays while the screen leaves: the playback ended (or was paused a
+                        // minute ago), and after 3 s the screen gives way (watch link SPEC §4.2.2)
+                        var last by remember { mutableStateOf(playingShown) }
+                        playingShown?.let { last = it }
+                        val ended = playingShown == null
+                        LaunchedEffect(ended) {
+                            if (ended) {
+                                delay(PLAYBACK_ENDED_MS)
+                                backStack.remove(Route.Playback)
+                            }
+                        }
+                        last?.let { info ->
+                            val away = phoneConnected == false
+                            PlaybackScreen(info, app.playback, phoneAway = away, controlsEnabled = !ended && !(away && info.fromPhone), screenOn = screenOn)
+                        }
+                    }
                     entry<Route.NotificationGroup> { route ->
                         val group = items.filter { it.groupKey == route.groupKey }
                         if (group.isEmpty()) {
@@ -495,6 +533,9 @@ fun LauncherNav(
         }
     }
 }
+
+/** How long the playback screen stays once the playback ended (watch link SPEC §4.2.2). */
+private const val PLAYBACK_ENDED_MS = 3_000L
 
 /** Settings' entry for a network that needs a password (Settings SPEC §3.2.3): its action, package and extras; the launcher holds its permission. */
 private const val SETTINGS_PACKAGE = "sh.hnet.watch.settings"

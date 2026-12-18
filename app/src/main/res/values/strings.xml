@@ -80,4 +80,12 @@
 
     <!-- The greeting after the first run (watch link SPEC §3.6) -->
     <string name="greeting_welcome">Welcome!</string>
+
+    <!-- The playback screen and the media card (watch link SPEC §4.2, §4.3) -->
+    <string name="playback_time" translatable="false">%1$s / %2$s</string>
+    <string name="playback_previous">Previous</string>
+    <string name="playback_play">Play</string>
+    <string name="playback_pause">Pause</string>
+    <string name="playback_next">Next</string>
+    <string name="playback_volume">Phone volume</string>
 </resources>

@@ -349,8 +349,18 @@ class Notifications(private val context: Context) {
 class LauncherNotificationListener : NotificationListenerService() {
     private val notifications get() = (application as LauncherApplication).notifications
 
-    override fun onListenerConnected() = notifications.onConnected(this)
-    override fun onListenerDisconnected() = notifications.onDisconnected(this)
+    private val playback get() = (application as LauncherApplication).playback
+
+    override fun onListenerConnected() {
+        notifications.onConnected(this)
+        // Media sessions are shown to an app only while its listener is connected
+        playback.onListenerConnected(ComponentName(this, LauncherNotificationListener::class.java))
+    }
+
+    override fun onListenerDisconnected() {
+        notifications.onDisconnected(this)
+        playback.onListenerDisconnected()
+    }
     override fun onNotificationPosted(sbn: StatusBarNotification) = notifications.onPosted(sbn)
     override fun onNotificationRemoved(sbn: StatusBarNotification) = notifications.onRemoved(sbn)
     override fun onNotificationRankingUpdate(rankingMap: RankingMap) = notifications.onChanged()

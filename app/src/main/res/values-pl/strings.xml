@@ -80,4 +80,11 @@
 
     <!-- The greeting after the first run (watch link SPEC §3.6) -->
     <string name="greeting_welcome">Witamy!</string>
+
+    <!-- The playback screen and the media card (watch link SPEC §4.2, §4.3) -->
+    <string name="playback_previous">Poprzedni</string>
+    <string name="playback_play">Odtwórz</string>
+    <string name="playback_pause">Wstrzymaj</string>
+    <string name="playback_next">Następny</string>
+    <string name="playback_volume">Głośność telefonu</string>
 </resources>

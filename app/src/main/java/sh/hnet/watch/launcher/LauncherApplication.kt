@@ -23,6 +23,7 @@ import kotlinx.coroutines.plus
 import sh.hnet.watch.launcher.apps.AppRepository
 import sh.hnet.watch.launcher.device.ButtonPosition
 import sh.hnet.watch.launcher.device.PhoneConnection
+import sh.hnet.watch.launcher.media.Playback
 import sh.hnet.watch.launcher.device.DeviceProfile
 import sh.hnet.watch.launcher.device.PowerActions
 import sh.hnet.watch.launcher.device.TouchToWake
@@ -69,6 +70,8 @@ class LauncherApplication : Application() {
     lateinit var lock: LockState
         private set
     lateinit var phone: PhoneConnection
+        private set
+    lateinit var playback: Playback
         private set
     lateinit var touch: TouchToWake
         private set
@@ -118,6 +121,7 @@ class LauncherApplication : Application() {
         quick = QuickSettings(this).also { it.start() }
         notifications = Notifications(this)
         phone = PhoneConnection(this, scope).also { it.start() }
+        playback = Playback(this)
         power = PowerActions(this)
         lock = LockState(this).also { it.start() }
         // The process may start before the storage is unlocked (the black wallpaper is direct boot aware): the

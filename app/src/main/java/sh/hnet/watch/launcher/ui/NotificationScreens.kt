@@ -2,6 +2,8 @@ package sh.hnet.watch.launcher.ui
 
 import android.app.PendingIntent
 import sh.hnet.watch.launcher.notifications.ReplyInput
+import sh.hnet.watch.launcher.media.Playback
+import sh.hnet.watch.launcher.media.PlaybackInfo
 import sh.hnet.watch.launcher.notifications.NotificationAction
 import android.view.inputmethod.EditorInfo
 import android.text.InputType
@@ -104,6 +106,10 @@ fun NotificationsPanel(
     gate: UnlockGate,
     /** The phone isn't connected: its notifications stay, under a line that says so (SPEC §3.7.7). */
     phoneAway: Boolean,
+    /** What is played, while its card is shown (watch link SPEC §4.3); null for none. */
+    playing: PlaybackInfo?,
+    playback: Playback,
+    onOpenPlayback: () -> Unit,
 ) {
     val state = rememberTransformingLazyColumnState()
     val scope = rememberCoroutineScope()
@@ -135,6 +141,11 @@ fun NotificationsPanel(
                         Text(stringResource(R.string.title_notifications))
                     }
                 }
+                if (playing != null) {
+                    item(key = "playback") {
+                        MediaCard(playing, playback, controlsEnabled = !(phoneAway && playing.fromPhone), Modifier.fillMaxWidth().transformedHeight(this, spec), SurfaceTransformation(spec), onOpenPlayback)
+                    }
+                }
                 if (phoneAway && entries.any { it.newest.fromPhone }) {
                     item {
                         Button(
@@ -148,7 +159,7 @@ fun NotificationsPanel(
                         )
                     }
                 }
-                if (entries.isEmpty()) {
+                if (entries.isEmpty() && playing == null) {
                     item {
                         Text(stringResource(R.string.msg_no_notifications), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
