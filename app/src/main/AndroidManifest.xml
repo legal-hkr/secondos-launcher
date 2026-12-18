@@ -98,6 +98,8 @@
          launcher has no entry in the app list). -->
     <!-- Settings' entry for a network that needs a password (Settings SPEC §3.2.3): a signature permission of Settings -->
     <uses-permission android:name="sh.hnet.watch.settings.permission.WIFI_CONNECT" />
+    <!-- Whether the phone is connected, from the phone link's bridge (signature): its notifications say so when it isn't -->
+    <uses-permission android:name="sh.hnet.watch.permission.BRIDGE" />
 
     <!-- The power menu for Settings' "Zasilanie" (Settings SPEC §9, change #7): only apps signed as the launcher (the platform key) open it -->
     <permission

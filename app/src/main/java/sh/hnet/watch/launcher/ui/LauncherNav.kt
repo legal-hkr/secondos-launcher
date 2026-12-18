@@ -95,6 +95,7 @@ fun LauncherNav(
     val visibility by app.settings.faceVisibility.collectAsState(null)
     val quickState by app.quick.state.collectAsState()
     val items by app.notifications.items.collectAsState()
+    val phoneConnected by app.phone.connected.collectAsState()
     val unread by app.notifications.unread.collectAsState()
     val screenOn by app.wake.screenOn.collectAsState()
     val lock by app.lock.status.collectAsState()
@@ -296,6 +297,8 @@ fun LauncherNav(
                                 onOpen = ::openNotification,
                                 onDismiss = app.notifications::commitDismiss,
                                 gate = gate,
+                                // Not known yet (the bridge not asked, a new process): nothing said
+                                phoneAway = phoneConnected == false,
                             )
                         }
                     }

@@ -5,6 +5,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.drawable.Icon
 import android.os.Bundle
@@ -52,9 +53,25 @@ data class NotificationItem(
     val lockscreen: LockscreenFacts = LockscreenFacts(),
     /** The app's public version (`Notification.publicVersion`), shown on a locked watch instead of a private one. */
     val publicVersion: PublicVersion? = null,
+    /**
+     * From the phone (SPEC §3.7.7): posted by the bridge under the phone app's name. [icon] is then the phone app's icon,
+     * which the notification carries – the app isn't on the watch.
+     */
+    val fromPhone: Boolean = false,
+    val icon: PhoneIcon? = null,
     /** Shown as a locked watch shows a private notification: the public version or "New notification" ([forLockedWatch]). */
     val redacted: Boolean = false,
 )
+
+/**
+ * A phone app's icon as a notification from the phone carries it. The same icon is the same [hash] (the bridge names
+ * it): Android's [Icon] has no equality of its own, and without one every change of the list would read each row's
+ * picture again (review).
+ */
+class PhoneIcon(val hash: String, val icon: Icon) {
+    override fun equals(other: Any?) = other is PhoneIcon && other.hash == hash
+    override fun hashCode() = hash.hashCode()
+}
 
 /** The title and text of a notification's public version. */
 data class PublicVersion(val title: String, val text: String)
@@ -110,7 +127,14 @@ class Notifications(private val context: Context) {
         canceled -= sbn.key
         val known = _items.value.any { it.key == sbn.key }
         reload()
-        if (known || sbn.packageName == context.packageName) return
+        if (sbn.packageName == context.packageName) return
+        val n = sbn.notification
+        // News as Android alerts for it (`NotificationManagerService.shouldMuteNotificationLocked`): a change of a
+        // notification that alerts only once isn't, nor a group's notification that leaves the alert to another of the
+        // group – how the bridge shows the phone's notifications again after a reconnection. A chat's next message
+        // under the same notification is (review).
+        if (known && n.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0) return
+        if (sbn.isGroup && n.groupAlertBehavior == (if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) Notification.GROUP_ALERT_CHILDREN else Notification.GROUP_ALERT_SUMMARY)) return
         val item = _items.value.firstOrNull { it.key == sbn.key } ?: return
         if (item.ongoing) return
         _unread.value += sbn.key
@@ -217,10 +241,19 @@ class Notifications(private val context: Context) {
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
         val big = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
-        val messages = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(n)?.messages
-            ?.joinToString("\n") { m -> listOfNotNull(m.person?.name?.toString(), m.text?.toString()).joinToString(": ") }
+        // Who wrote each message, the user included; not the name the title already shows, as in a chat between two
+        val messages = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(n)?.let { style ->
+            style.messages.joinToString("\n") { m ->
+                val sender = (m.person ?: style.user).name?.toString()?.takeIf { it.isNotBlank() && it != title }
+                listOfNotNull(sender, m.text?.toString()).joinToString(": ")
+            }
+        }
         val pm = context.packageManager
-        val appName = try {
+        // Another app's name only from the bridge, which holds the system's permission for it: otherwise any app could pass for another
+        val phoneApp = extras.getString(EXTRA_SUBSTITUTE_APP_NAME)?.takeIf {
+            sbn.packageName == BRIDGE_PACKAGE && pm.checkPermission(PERMISSION_SUBSTITUTE_APP_NAME, sbn.packageName) == PackageManager.PERMISSION_GRANTED
+        }
+        val appName = phoneApp ?: try {
             pm.getApplicationLabel(pm.getApplicationInfo(sbn.packageName, 0)).toString()
         } catch (e: Exception) {
             sbn.packageName
@@ -242,6 +275,8 @@ class Notifications(private val context: Context) {
             contentIntent = n.contentIntent,
             autoCancel = n.flags and Notification.FLAG_AUTO_CANCEL != 0,
             hasPicture = extras.containsKey(Notification.EXTRA_PICTURE),
+            fromPhone = phoneApp != null,
+            icon = if (phoneApp != null) extras.getString(EXTRA_ICON_HASH)?.let { hash -> n.smallIcon?.let { PhoneIcon(hash, it) } } else null,
             lockscreen = LockscreenFacts(
                 visibility = n.visibility,
                 visibilityOverride = ranking?.let { LockscreenVisibility.override(it) } ?: LockscreenVisibility.NO_OVERRIDE,
@@ -258,6 +293,14 @@ class Notifications(private val context: Context) {
     }
 
     companion object {
+        /** The phone link's bridge, and what lets it show a phone app's name (`Notification.EXTRA_SUBSTITUTE_APP_NAME`, system API). */
+        private const val BRIDGE_PACKAGE = "sh.hnet.watch.bridge"
+        private const val EXTRA_SUBSTITUTE_APP_NAME = "android.substName"
+
+        /** The bridge's name for the phone app's icon in the notification (its `PhoneNotifications`); absent while the watch waits for the icon. */
+        private const val EXTRA_ICON_HASH = "sh.hnet.watch.bridge.icon"
+        private const val PERMISSION_SUBSTITUTE_APP_NAME = "android.permission.SUBSTITUTE_NOTIFICATION_APP_NAME"
+
         fun listenerComponent(context: Context) = ComponentName(context, LauncherNotificationListener::class.java)
     }
 }

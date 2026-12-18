@@ -69,6 +69,10 @@
     <string name="option_tap_to_wake">Dotknięcie ekranu</string>
     <string name="option_wakes_screen">Budzi ekran</string>
 
+    <!-- Notifications from the phone (SPEC §3.7.7) -->
+    <string name="phone_not_connected">Telefon – brak połączenia</string>
+    <string name="label_from_phone">Z telefonu</string>
+
     <!-- The greeting after the first run (watch link SPEC §3.6) -->
     <string name="greeting_welcome">Witamy!</string>
 </resources>

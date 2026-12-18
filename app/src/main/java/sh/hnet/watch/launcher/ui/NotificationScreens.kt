@@ -37,6 +37,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.foundation.layout.Row
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -94,6 +98,8 @@ fun NotificationsPanel(
     onDismiss: (Collection<String>) -> Unit,
     /** Dismissing and clearing need the PIN on a locked watch (D35). */
     gate: UnlockGate,
+    /** The phone isn't connected: its notifications stay, under a line that says so (SPEC §3.7.7). */
+    phoneAway: Boolean,
 ) {
     val state = rememberTransformingLazyColumnState()
     val scope = rememberCoroutineScope()
@@ -123,6 +129,19 @@ fun NotificationsPanel(
                 item {
                     ListHeader(modifier = Modifier.transformedHeight(this, spec), transformation = SurfaceTransformation(spec)) {
                         Text(stringResource(R.string.title_notifications))
+                    }
+                }
+                if (phoneAway && entries.any { it.newest.fromPhone }) {
+                    item {
+                        Button(
+                            // A line of the list, as Settings' phone battery row: it opens nothing
+                            onClick = {},
+                            modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                            transformation = SurfaceTransformation(spec),
+                            colors = ButtonDefaults.childButtonColors(),
+                            icon = { Icon(painterResource(R.drawable.ic_mobile_off), contentDescription = null) },
+                            label = { Text(stringResource(R.string.phone_not_connected), maxLines = 2) },
+                        )
                     }
                 }
                 if (entries.isEmpty()) {
@@ -197,13 +216,17 @@ fun NotificationCard(
         transformation = transformation,
         border = if (item.ongoing) CardDefaults.outlinedCardBorder() else null,
         colors = if (item.ongoing) CardDefaults.outlinedCardColors() else CardDefaults.cardColors(),
-        appImage = { AppIcon(item.packageName, appIcon, Modifier.size(16.dp)) },
+        appImage = { AppIcon(item, appIcon, Modifier.size(16.dp)) },
         appName = {
-            Text(
-                if (entry.isGroup) stringResource(R.string.label_group_count, item.appName, entry.count) else item.appName,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    if (entry.isGroup) stringResource(R.string.label_group_count, item.appName, entry.count) else item.appName,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (item.fromPhone) PhoneMark()
+            }
         },
         time = { Text(DateUtils.getRelativeTimeSpanString(item.time, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS, DateUtils.FORMAT_ABBREV_RELATIVE).toString()) },
         // A private notification on a locked watch without a public version: only that something came (D36 B)
@@ -243,8 +266,9 @@ fun NotificationScreen(
             TransformingLazyColumn(state = state, contentPadding = padding) {
                 item {
                     ListHeader(modifier = Modifier.transformedHeight(this, spec), transformation = SurfaceTransformation(spec)) {
-                        AppIcon(item.packageName, appIcon, Modifier.size(16.dp))
-                        Text(" ${item.appName}", style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        AppIcon(item, appIcon, Modifier.size(16.dp))
+                        Text(" ${item.appName}", style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                        if (item.fromPhone) PhoneMark()
                     }
                 }
                 item { Text(item.title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.transformedHeight(this, spec)) }
@@ -287,7 +311,7 @@ fun NotificationScreen(
                             modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
                             transformation = SurfaceTransformation(spec),
                             colors = ButtonDefaults.filledTonalButtonColors(),
-                            icon = { AppIcon(item.packageName, appIcon, Modifier.size(ButtonDefaults.IconSize)) },
+                            icon = { AppIcon(item, appIcon, Modifier.size(ButtonDefaults.IconSize)) },
                             label = { Text(stringResource(R.string.button_open)) },
                         )
                     }
@@ -329,10 +353,18 @@ fun PeekCard(entry: NotificationEntry, appIcon: (String) -> Drawable?, onOpen: (
     )
 }
 
+/** The mark of a notification from the phone, after its app's name (SPEC §3.7.7). */
 @Composable
-private fun AppIcon(packageName: String, appIcon: (String) -> Drawable?, modifier: Modifier) {
-    val icon by produceState<ImageBitmap?>(null, packageName) {
-        value = withContext(Dispatchers.IO) { appIcon(packageName)?.toBitmap()?.asImageBitmap() }
+private fun PhoneMark() {
+    Icon(painterResource(R.drawable.ic_mobile), contentDescription = stringResource(R.string.label_from_phone), modifier = Modifier.padding(start = 4.dp).size(12.dp))
+}
+
+/** The notification's app icon: the watch app's, or for a notification from the phone the one it carries. */
+@Composable
+private fun AppIcon(item: NotificationItem, appIcon: (String) -> Drawable?, modifier: Modifier) {
+    val context = LocalContext.current
+    val icon by produceState<ImageBitmap?>(null, item.packageName, item.icon) {
+        value = withContext(Dispatchers.IO) { (item.icon?.icon?.loadDrawable(context) ?: appIcon(item.packageName))?.toBitmap()?.asImageBitmap() }
     }
     Box(modifier) { icon?.let { Image(it, contentDescription = null, modifier = Modifier.fillMaxSize()) } }
 }
