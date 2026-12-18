@@ -17,19 +17,22 @@ import sh.hnet.watch.launcher.system.TrustFollower
 
 /** The watch as the locked face shows it (LOGIKA-4 §5, §6a). */
 data class LockStatus(
-    /** The keyguard is up and asks for the PIN (not trusted on the wrist): the lock mark, notifications as a locked watch shows them. */
+    /** The keyguard is up, and asks for the PIN: the lock mark, notifications as a locked watch shows them. */
     val locked: Boolean = false,
     /** The lock screen's notification settings, read with the state. */
     val notifications: LockscreenSettings = LockscreenSettings(),
 )
 
 /**
- * Whether the watch is locked, for the face, as SystemUI decides it (`KeyguardUpdateMonitor`): the keyguard is up and
- * the PIN is needed to get past it – a watch kept unlocked on the wrist by a trust agent isn't locked. Trust as SystemUI
- * follows it ([TrustFollower]: after Android's extend-unlock rule, unlike `KeyguardManager.isDeviceLocked`, stage 4
- * review). Android 11 has no keyguard state listener: the state is read again on every trust change, when the screen
- * turns on or off, when the user gets past the keyguard ([Intent.ACTION_USER_PRESENT]) and when the home resumes
- * ([refresh]).
+ * Whether the watch is locked, the launcher's one answer to it: a PIN is set and the keyguard is up. On SecondOS a
+ * keyguard that is up asks for the PIN – a watch trusted on the wrist has none (Settings LOGIKA-4 §12: Settings set
+ * AOSP's keyguard so, SystemUI's `WatchLockPolicy` holds it).
+ *
+ * Android 11 has no keyguard state listener: the state is read again when the screen turns on, when the user gets past
+ * the keyguard ([Intent.ACTION_USER_PRESENT]) and when the home resumes ([refresh]). The two moments the watch locks
+ * are known without reading, and counted as locked at once: trust ends (Android locks then,
+ * `LOCK_SCREEN_WHEN_TRUST_LOST`) and the screen goes off without trust (`WatchLockPolicy` locks then). [locking]
+ * reports them, for the launcher's screens above the face to close.
  */
 class LockState(private val context: Context) {
     private val keyguard = context.getSystemService(KeyguardManager::class.java)
@@ -38,8 +41,13 @@ class LockState(private val context: Context) {
     private val _status = MutableStateFlow(LockStatus())
     val status: StateFlow<LockStatus> = _status.asStateFlow()
 
+    /** Called when the watch locks (main thread). */
+    var locking: () -> Unit = {}
+
     private val receiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) = refresh()
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == Intent.ACTION_SCREEN_OFF && !trusted) locked() else refresh()
+        }
     }
 
     // Reported by the system on registering, then on each change (main thread: TrustManager's handler)
@@ -55,16 +63,30 @@ class LockState(private val context: Context) {
         // Exported: USER_PRESENT comes from SystemUI's uid, which a ContextCompat not-exported receiver on API 30
         // doesn't get (as Bluetooth's broadcasts in QuickSettings); all three are protected, only the system sends them
         ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
-        TrustFollower(context) { trusted = it; refresh() }.start()
+        TrustFollower(context) {
+            val lost = trusted && !it
+            trusted = it
+            if (lost) locked() else refresh()
+        }.start()
         refresh()
     }
 
-    /** A PIN is set: the keyguard locks the watch whenever the screen goes off. */
+    /** The watch locks now, the keyguard a moment behind: locked already, if a PIN is set. */
+    private fun locked() {
+        if (!secure) {
+            refresh()
+            return
+        }
+        _status.value = LockStatus(locked = true, notifications = readSettings())
+        locking()
+    }
+
+    /** A PIN is set. */
     val secure: Boolean get() = keyguard.isDeviceSecure
 
     /** Reads the state again. */
     fun refresh() {
-        _status.value = LockStatus(locked = keyguard.isKeyguardLocked && keyguard.isDeviceSecure && !trusted, notifications = readSettings())
+        _status.value = LockStatus(locked = keyguard.isKeyguardLocked && secure, notifications = readSettings())
     }
 
     /** As SystemUI reads them (`NotificationLockscreenUserManagerImpl`), a device admin's restrictions included. */

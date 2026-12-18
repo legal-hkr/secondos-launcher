@@ -5,11 +5,10 @@ import android.content.Context
 import android.os.UserHandle
 
 /**
- * Whether the keyguard can go without the PIN, as SystemUI follows it (`KeyguardUpdateMonitor`): `TrustManager`'s
- * listener (hidden; `TRUST_LISTENER`, signature), which reports trust after Android's extend-unlock rule – a trust
- * agent's grant while the keyguard shows counts only after the next PIN. `KeyguardManager.isDeviceLocked` doesn't apply
- * that rule (stage 4 review): a watch put on after being locked on a desk read as unlocked there while the keyguard
- * still asked for the PIN. The system reports the current state at once on registering, then every change.
+ * Whether the watch is trusted (worn, and unlocked on the wrist), as SystemUI follows it (`KeyguardUpdateMonitor`):
+ * `TrustManager`'s listener (hidden; `TRUST_LISTENER`, signature). The launcher needs it for one thing, to know the
+ * moments the watch locks, which Android 11 doesn't report (`LockState`). The system reports the current state at once
+ * on registering, then every change.
  */
 class TrustFollower(context: Context, private val onTrust: (Boolean) -> Unit) {
     private val manager = context.getSystemService(TrustManager::class.java)

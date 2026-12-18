@@ -70,7 +70,7 @@
     <uses-permission
         android:name="android.permission.DISABLE_INPUT_DEVICE"
         tools:ignore="ProtectedPermissions" />
-    <!-- The locked face (Settings stage 4): whether the keyguard can go without the PIN, as SystemUI follows it (signature) -->
+    <!-- The locked face (Settings stage 4): the moment the watch locks, from trust as SystemUI follows it (signature) -->
     <uses-permission
         android:name="android.permission.TRUST_LISTENER"
         tools:ignore="ProtectedPermissions" />
@@ -136,6 +136,7 @@
             android:exported="true"
             android:launchMode="singleTask"
             android:resumeWhilePausing="true"
+            android:showWhenLocked="true"
             android:stateNotNeeded="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

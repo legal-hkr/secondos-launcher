@@ -6,9 +6,8 @@ import android.app.KeyguardManager
 /**
  * What a locked watch does only after the PIN (owner's D35 B, 17 Dec 2026): the face, the lock mark, quick settings' switches, the notifications as a locked
  * watch shows them and the power menu need nothing; everything else runs through [run]. While the keyguard is showing
- * (occluded by the face, LOGIKA-4 §5) the action waits for its dismissal – the PIN pad, or nothing to enter when a
- * trust agent keeps the watch unlocked on the wrist – and runs on success only; cancelled or refused, nothing happens
- * but [run]'s `onCancelled`. A newer request replaces a waiting one (that one counts as cancelled).
+ * (occluded by the face, LOGIKA-4 §5) the action waits for its dismissal – the PIN pad; a watch trusted on the wrist
+ * has no keyguard – and runs on success only; cancelled or refused, nothing happens but [run]'s `onCancelled`. A newer request replaces a waiting one (that one counts as cancelled).
  *
  * [keyguardShowing]: the keyguard is up, occluded or not (`KeyguardManager.isKeyguardLocked`); [requestDismiss]: asks
  * the system to dismiss it and reports the outcome once, on the main thread.
