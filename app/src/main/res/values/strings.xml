@@ -60,4 +60,12 @@
     <string name="title_brightness">Brightness</string>
     <string name="content_description_unread">Unread notifications</string>
     <string name="dialog_clear_all_title">Clear all notifications?</string>
+
+    <!-- The options (SPEC §3.9, board 18; watch-link handoff W10) -->
+    <string name="value_none">None</string>
+    <string name="option_top_button">Top button</string>
+    <string name="option_bottom_button">Bottom button</string>
+    <string name="option_wrist_raise">Wrist raise</string>
+    <string name="option_tap_to_wake">Screen tap</string>
+    <string name="option_wakes_screen">Wakes the screen</string>
 </resources>

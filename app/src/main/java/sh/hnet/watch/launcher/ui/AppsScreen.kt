@@ -98,7 +98,7 @@ fun AppsScreen(
 
 /** An app's icon, loaded off the main thread for the visible rows only (SPEC §6). */
 @Composable
-private fun AppIcon(app: AppEntry, loadIcon: (AppEntry) -> Drawable?, modifier: Modifier) {
+internal fun AppIcon(app: AppEntry, loadIcon: (AppEntry) -> Drawable?, modifier: Modifier) {
     val icon by produceState<ImageBitmap?>(null, app) {
         value = withContext(Dispatchers.IO) { loadIcon(app)?.toBitmap()?.asImageBitmap() }
     }

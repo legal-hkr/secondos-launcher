@@ -6,12 +6,14 @@ import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.content.ComponentName
 import android.content.Context
+import android.hardware.input.InputManager
 import android.net.ConnectivityManager
 import android.net.wifi.WifiConfiguration
 import android.net.wifi.WifiManager
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
+import android.view.InputDevice
 
 private const val TAG = "SecondOSLauncher"
 
@@ -100,5 +102,21 @@ object Bluetooth {
     /** Connects or disconnects every enabled profile of the device. */
     fun setConnected(adapter: BluetoothAdapter, device: BluetoothDevice, connected: Boolean): Boolean = attempt("connectAllEnabledProfiles") {
         if (connected) adapter.connectAllEnabledProfiles(device) else adapter.disconnectAllEnabledProfiles(device)
+    }
+}
+
+/**
+ * The built-in touchscreen as an input device, on and off – how Wear OS turns off waking by a touch (its
+ * WearTouchMediator, LOGIKA §24): `InputManager.enableInputDevice`/`disableInputDevice` (hidden; `DISABLE_INPUT_DEVICE`,
+ * signature). A disabled device sends nothing, so a touch neither wakes the screen nor reaches an app.
+ */
+object TouchInput {
+    /** The built-in touchscreens' ids (`InputDevice.isExternal`, hidden). */
+    fun builtIn(input: InputManager): List<Int> = input.inputDeviceIds.filter { id ->
+        input.getInputDevice(id)?.let { !it.isExternal && it.supportsSource(InputDevice.SOURCE_TOUCHSCREEN) } == true
+    }
+
+    fun setEnabled(input: InputManager, id: Int, enabled: Boolean): Boolean = attempt(if (enabled) "enableInputDevice" else "disableInputDevice") {
+        if (enabled) input.enableInputDevice(id) else input.disableInputDevice(id)
     }
 }

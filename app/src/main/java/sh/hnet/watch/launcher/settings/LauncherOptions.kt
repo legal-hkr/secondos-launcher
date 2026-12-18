@@ -21,6 +21,9 @@ private val Context.optionsStore by preferencesDataStore("options")
 enum class LauncherOption(val key: String, val default: Boolean) {
     /** Waking on wrist raise (SPEC §3.8). */
     WRIST_RAISE("wrist_raise", true),
+
+    /** Waking by a touch on the screen (LOGIKA §24, D59): on by default, as the panel already wakes on touch. */
+    TAP_TO_WAKE("tap_to_wake", true),
     ;
 
     internal val preference: Preferences.Key<Boolean> get() = booleanPreferencesKey(key)

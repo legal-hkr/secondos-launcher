@@ -66,6 +66,10 @@
     <uses-permission
         android:name="android.permission.START_ACTIVITIES_FROM_BACKGROUND"
         tools:ignore="ProtectedPermissions" />
+    <!-- "Dotknięcie ekranu" off (LOGIKA §24, D59): the touchscreen off as an input device while the screen is off, as Wear OS does -->
+    <uses-permission
+        android:name="android.permission.DISABLE_INPUT_DEVICE"
+        tools:ignore="ProtectedPermissions" />
     <!-- The locked face (Settings stage 4): whether the keyguard can go without the PIN, as SystemUI follows it (signature) -->
     <uses-permission
         android:name="android.permission.TRUST_LISTENER"
@@ -156,6 +160,18 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity-alias>
+
+        <!-- The launcher's options (SPEC §3.9, LOGIKA §21), for Settings' "Ekran główny": the SecondOS apps only -->
+        <activity
+            android:name=".OptionsActivity"
+            android:exported="true"
+            android:permission="sh.hnet.watch.permission.OPTIONS"
+            android:theme="@style/Theme.Launcher.Options">
+            <intent-filter>
+                <action android:name="sh.hnet.watch.launcher.action.OPTIONS" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
 
         <!-- The watch's notifications (LOGIKA §15) -->
         <service

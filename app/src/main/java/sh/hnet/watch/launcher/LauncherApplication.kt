@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.app.Application
 import android.app.KeyguardManager
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -14,13 +15,17 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.plus
 import sh.hnet.watch.launcher.apps.AppRepository
+import sh.hnet.watch.launcher.device.ButtonPosition
 import sh.hnet.watch.launcher.device.DeviceProfile
 import sh.hnet.watch.launcher.device.PowerActions
-import sh.hnet.watch.launcher.system.SettingKeys
-import sh.hnet.watch.launcher.system.disableSystemBars
+import sh.hnet.watch.launcher.device.TouchToWake
 import sh.hnet.watch.launcher.device.WakeController
 import sh.hnet.watch.launcher.device.WakeTarget
 import sh.hnet.watch.launcher.face.FaceHost
@@ -31,6 +36,8 @@ import sh.hnet.watch.launcher.settings.LauncherOption
 import sh.hnet.watch.launcher.settings.LauncherOptions
 import sh.hnet.watch.launcher.settings.LauncherSettings
 import sh.hnet.watch.launcher.status.StatusRepository
+import sh.hnet.watch.launcher.system.SettingKeys
+import sh.hnet.watch.launcher.system.disableSystemBars
 
 /**
  * The launcher's process is persistent (LOGIKA §1): it starts with the system and lives as long as the watch runs,
@@ -61,17 +68,34 @@ class LauncherApplication : Application() {
         private set
     lateinit var lock: LockState
         private set
+    lateinit var touch: TouchToWake
+        private set
 
-    /** The app in front when the screen went off. */
-    private var topAtSleep: String? = null
+    private val _optionValues = MutableStateFlow<Map<LauncherOption, Boolean>?>(null)
 
-    /** The package of the task in front (getRunningTasks: deprecated for apps, a system app sees every task). */
+    /** The options as last read (null until the storage is unlocked): the options page starts with them, no blank frame. */
+    val optionValues: StateFlow<Map<LauncherOption, Boolean>?> = _optionValues.asStateFlow()
+
+    private val _buttons = MutableStateFlow<Map<ButtonPosition, ComponentName>>(emptyMap())
+
+    /** Each button's app (LOGIKA §22), known once the storage is unlocked; until then the buttons do nothing. */
+    val buttons: StateFlow<Map<ButtonPosition, ComponentName>> = _buttons.asStateFlow()
+
+    /** The activity in front when the screen went off. */
+    private var topAtSleep: ComponentName? = null
+
+    /**
+     * The activity in front (getRunningTasks: deprecated for apps, a system app sees every task). An activity, not a
+     * package: the options page is the launcher's but runs over Settings, and counts as another app (review).
+     */
     @Suppress("DEPRECATION")
-    private fun topPackage(): String? = try {
-        getSystemService(ActivityManager::class.java).getRunningTasks(1).firstOrNull()?.topActivity?.packageName
+    private fun topActivity(): ComponentName? = try {
+        getSystemService(ActivityManager::class.java).getRunningTasks(1).firstOrNull()?.topActivity
     } catch (e: Exception) {
         null
     }
+
+    private val homeActivity by lazy { ComponentName(this, HomeActivity::class.java) }
 
     /** The home activity is in front (resumed). */
     @Volatile
@@ -79,6 +103,8 @@ class LauncherApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // First: a touchscreen left off by a process that stopped comes back before anything else can fail (review)
+        touch = TouchToWake(this, scope)
         disableSystemBars(this)
         profile = DeviceProfile.load(this)
         settings = LauncherSettings(this, profile)
@@ -112,20 +138,20 @@ class LauncherApplication : Application() {
             wake.wakes.collect { target ->
                 // Only over the app the user left: an app that turned the screen on itself (an alarm, a call) or
                 // came up while it was off stays in front
-                val top = topPackage()
+                val top = topActivity()
                 val locked = getSystemService(KeyguardManager::class.java).isKeyguardLocked
-                if ((target == WakeTarget.FACE || locked) && top != packageName && top == topAtSleep) bringFace()
+                if ((target == WakeTarget.FACE || locked) && top != homeActivity && top == topAtSleep) bringFace()
             }
         }
         scope.launch {
             wake.screenOn.collect { on ->
                 if (on) return@collect
-                topAtSleep = topPackage()
+                topAtSleep = topActivity()
                 // With a PIN the keyguard locks the watch as the screen goes off, and the launcher shows when locked: a
                 // screen above the face (the app list) would wake unlocked, so the face comes forward now (LOGIKA-4 §5).
                 // Another app in front is left alone here – an alarm or a call that will ring over the lock must not
                 // end behind the face; the waking above brings the face over the app the user left.
-                if (lock.secure && topAtSleep == packageName && getSystemService(UserManager::class.java).isUserUnlocked) bringFace()
+                if (lock.secure && topAtSleep == homeActivity && getSystemService(UserManager::class.java).isUserUnlocked) bringFace()
             }
         }
     }
@@ -159,7 +185,12 @@ class LauncherApplication : Application() {
      */
     private fun followOptions() {
         scope.launch {
-            options.values.collect { values -> wake.setWristRaise(values.getValue(LauncherOption.WRIST_RAISE)) }
+            options.values.collect { values ->
+                _optionValues.value = values
+                wake.setWristRaise(values.getValue(LauncherOption.WRIST_RAISE))
+            }
         }
+        touch.follow(options.values.map { it.getValue(LauncherOption.TAP_TO_WAKE) }, wake.screenOn)
+        scope.launch { settings.buttons.collect { _buttons.value = it } }
     }
 }

@@ -60,4 +60,12 @@
     <string name="title_brightness">Jasność</string>
     <string name="content_description_unread">Nieprzeczytane powiadomienia</string>
     <string name="dialog_clear_all_title">Wyczyścić wszystkie powiadomienia?</string>
+
+    <!-- The options (SPEC §3.9, board 18; watch-link handoff W10) -->
+    <string name="value_none">Brak</string>
+    <string name="option_top_button">Górny przycisk</string>
+    <string name="option_bottom_button">Dolny przycisk</string>
+    <string name="option_wrist_raise">Uniesienie nadgarstka</string>
+    <string name="option_tap_to_wake">Dotknięcie ekranu</string>
+    <string name="option_wakes_screen">Budzi ekran</string>
 </resources>

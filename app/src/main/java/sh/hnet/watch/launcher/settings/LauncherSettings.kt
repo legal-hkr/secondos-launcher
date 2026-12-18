@@ -1,5 +1,6 @@
 package sh.hnet.watch.launcher.settings
 
+import android.content.ComponentName
 import android.content.Context
 import android.util.Base64
 import androidx.datastore.preferences.core.edit
@@ -10,6 +11,7 @@ import androidx.wear.watchface.style.UserStyleData
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import sh.hnet.watch.launcher.device.ButtonPosition
 import sh.hnet.watch.launcher.device.DeviceProfile
 import sh.hnet.watch.launcher.face.FaceId
 
@@ -24,6 +26,9 @@ private val VISIBLE_FACES = stringSetPreferencesKey("visible_faces")
 private val HIDDEN_FACES = stringSetPreferencesKey("hidden_faces")
 
 private fun styleKey(face: FaceId.Live) = stringPreferencesKey("face_style:${face.encode()}")
+
+/** The app a button opens (SPEC §3.9): its main activity's component; absent – "Brak", nothing. */
+private fun buttonKey(position: ButtonPosition) = stringPreferencesKey("button:${position.name.lowercase()}")
 
 /** Which faces the picker shows (SPEC §3.4.1). */
 data class FaceVisibility(private val visible: Set<FaceId>?, private val hidden: Set<FaceId>) {
@@ -45,6 +50,19 @@ class LauncherSettings(private val context: Context, private val profile: Device
     }
 
     suspend fun currentFaceNow(): FaceId? = currentFace.first()
+
+    /** Each button's app (LOGIKA §22); a button without one does nothing. */
+    val buttons: Flow<Map<ButtonPosition, ComponentName>> = context.dataStore.data.map { prefs ->
+        ButtonPosition.entries.mapNotNull { position ->
+            prefs[buttonKey(position)]?.let { ComponentName.unflattenFromString(it) }?.let { position to it }
+        }.toMap()
+    }
+
+    suspend fun setButton(position: ButtonPosition, app: ComponentName?) {
+        context.dataStore.edit { prefs ->
+            if (app == null) prefs.remove(buttonKey(position)) else prefs[buttonKey(position)] = app.flattenToString()
+        }
+    }
 
     suspend fun setCurrentFace(face: FaceId) {
         context.dataStore.edit { it[CURRENT_FACE] = face.encode() }
