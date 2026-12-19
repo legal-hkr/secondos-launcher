@@ -34,7 +34,13 @@ import sh.hnet.watch.launcher.LauncherApplication
  * - [METHOD_SET_STYLE]: the running face takes the [EXTRA_VALUES] of the extras at once, and keeps them; not while
  *   its own editor is open on the watch;
  * - [METHOD_PREVIEW]: the running face drawn with the [EXTRA_VALUES] of the extras in place of its own, nothing
- *   applied; the picture's hash in [PICTURE].
+ *   applied; the picture's hash in [PICTURE];
+ * - [METHOD_KEPT_STYLES]: the styles kept for the faces installed, a [Bundle] each in [EXTRA_STYLES] – the face's
+ *   [ID] and its [EXTRA_VALUES] as the face holds them ([FaceStyles.keptValues]) –, of every face a person has
+ *   changed, whichever is on the watch: what a backup of the watch takes;
+ * - [METHOD_SET_KEPT_STYLE]: the style kept for the face named by the argument becomes the [EXTRA_VALUES] of the
+ *   extras – none of them: no style is kept, the face's own choices again. The running face takes it at once (not
+ *   while its own editor is open on the watch), any other when it is next chosen.
  *
  * A change of any of it is told on [URI].
  */
@@ -147,6 +153,36 @@ class FacesProvider : ContentProvider() {
                 } ?: return null
                 Bundle().apply { putString(PICTURE, pictures.preview(bitmap)) }
             }
+            METHOD_KEPT_STYLES -> {
+                val installed = installedFaces(app).map { it.id }.toSet()
+                val kept = runBlocking { app.settings.faceStyles() }
+                Bundle().apply {
+                    putParcelableArrayList(
+                        EXTRA_STYLES,
+                        ArrayList(
+                            kept.filterKeys { it in installed }.map { (face, style) ->
+                                Bundle().apply {
+                                    putString(ID, face.encode())
+                                    putParcelableArrayList(EXTRA_VALUES, FaceStyles.keptValues(style))
+                                }
+                            },
+                        ),
+                    )
+                }
+            }
+            METHOD_SET_KEPT_STYLE -> {
+                val face = installed(app, arg) as? FaceId.Live ?: return null
+                val values = extras?.let { BundleCompat.getParcelableArrayList(it, EXTRA_VALUES, Bundle::class.java) } ?: return null
+                val style = FaceStyles.keptStyle(values) ?: return null
+                // No more together than the launcher can tell again: a style that would pass it isn't kept (review)
+                val others = runBlocking { app.settings.faceStyles() }.filterKeys { it != face }.values.sumOf(FaceStyles::keptSize)
+                if (others + FaceStyles.keptSize(style) > FaceStyles.KEPT_TOTAL) return null
+                // As a change of the running face's style: the host's own job, waited for, but not for ever
+                val set = runBlocking {
+                    withTimeoutOrNull(STYLE_MS) { withContext(Dispatchers.Main) { app.faceHost.setKeptStyle(face, style.takeIf { it.userStyleMap.isNotEmpty() }) }.await() }
+                }
+                if (set == true) Bundle() else null
+            }
             else -> null
         }
     }
@@ -170,6 +206,9 @@ class FacesProvider : ContentProvider() {
         const val METHOD_STYLE = "style"
         const val METHOD_SET_STYLE = "set_style"
         const val METHOD_PREVIEW = "preview"
+        const val METHOD_KEPT_STYLES = "kept_styles"
+        const val METHOD_SET_KEPT_STYLE = "set_kept_style"
+        const val EXTRA_STYLES = "styles"
         const val EXTRA_SETTINGS = "settings"
         const val EXTRA_VALUES = "values"
         const val EXTRA_FACES = "faces"

@@ -25,7 +25,9 @@ private val VISIBLE_FACES = stringSetPreferencesKey("visible_faces")
 /** Faces hidden from the picker, on a watch without a profile (every face shows by default, new ones too). */
 private val HIDDEN_FACES = stringSetPreferencesKey("hidden_faces")
 
-private fun styleKey(face: FaceId.Live) = stringPreferencesKey("face_style:${face.encode()}")
+private const val STYLE_PREFIX = "face_style:"
+
+private fun styleKey(face: FaceId.Live) = stringPreferencesKey(STYLE_PREFIX + face.encode())
 
 /** The app a button opens (SPEC §3.9): its main activity's component; absent – "Brak", nothing. */
 private fun buttonKey(position: ButtonPosition) = stringPreferencesKey("button:${position.name.lowercase()}")
@@ -91,6 +93,20 @@ class LauncherSettings(private val context: Context, private val profile: Device
 
     suspend fun setFaceStyle(face: FaceId.Live, style: UserStyleData) {
         context.dataStore.edit { it[styleKey(face)] = encodeStyle(style) }
+    }
+
+    /** No style is kept for [face] any more: it starts with its own choices, as one nobody has changed. */
+    suspend fun clearFaceStyle(face: FaceId.Live) {
+        context.dataStore.edit { it.remove(styleKey(face)) }
+    }
+
+    /** The styles kept, each by its face: of every face a person has changed, whichever is on the watch – what a backup of the watch takes. */
+    suspend fun faceStyles(): Map<FaceId.Live, UserStyleData> = buildMap {
+        context.dataStore.data.first().asMap().forEach { (key, value) ->
+            if (!key.name.startsWith(STYLE_PREFIX)) return@forEach
+            val face = FaceId.decode(key.name.removePrefix(STYLE_PREFIX)) as? FaceId.Live ?: return@forEach
+            (value as? String)?.let(::decodeStyle)?.let { put(face, it) }
+        }
     }
 
     private fun Set<String>?.decodeFaces(): Set<FaceId> = this?.mapNotNull { FaceId.decode(it) }?.toSet() ?: emptySet()

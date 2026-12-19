@@ -3,6 +3,7 @@ package sh.hnet.watch.launcher.face
 import android.graphics.drawable.Icon
 import android.os.Bundle
 import androidx.wear.watchface.style.UserStyle
+import androidx.wear.watchface.style.UserStyleData
 import androidx.wear.watchface.style.UserStyleSchema
 import androidx.wear.watchface.style.UserStyleSetting
 import androidx.wear.watchface.style.UserStyleSetting.BooleanUserStyleSetting
@@ -39,6 +40,18 @@ internal object FaceStyles {
     const val BOOL = "bool"
     const val LONG = "long"
     const val DOUBLE = "double"
+    const val VALUE = "value"
+
+    /** A kept style's bounds: the settings a face may hold, a setting's id, a value's bytes (the library lets an option's id be 1024). */
+    private const val KEPT_SETTINGS = 64
+    private const val KEPT_ID = 200
+    private const val KEPT_BYTES = 1024
+
+    /**
+     * All the kept styles together, in bytes of ids and values: a hundred times what a watch's faces hold, and still
+     * told whole in one answer of the provider. A style given from outside that would pass it isn't taken.
+     */
+    const val KEPT_TOTAL = 128 * 1024
 
     /** How deep settings may hang under options of other settings: far deeper than any face goes, and an end to a face that goes in circles. */
     private const val DEPTH = 4
@@ -154,5 +167,35 @@ internal object FaceStyles {
         return if (taken) changed.toUserStyle() else null
     }
 
+    /** A kept style as [FacesProvider] gives it: every setting with its value as the face holds it, the bytes in hexadecimal. */
+    fun keptValues(style: UserStyleData): ArrayList<Bundle> = ArrayList(
+        style.userStyleMap.map { (setting, value) ->
+            Bundle().apply {
+                putString(SETTING, setting)
+                putString(VALUE, hex(value))
+            }
+        },
+    )
+
+    /** The style [values] spell out, written as [keptValues] writes one; null for anything else – a style is kept whole or not at all. */
+    fun keptStyle(values: List<Bundle>): UserStyleData? {
+        if (values.size > KEPT_SETTINGS) return null
+        val style = HashMap<String, ByteArray>()
+        for (value in values) {
+            val setting = value.getString(SETTING)?.takeIf { it.isNotEmpty() && it.length <= KEPT_ID } ?: return null
+            val bytes = value.getString(VALUE)?.let(::unhex)?.takeIf { it.size <= KEPT_BYTES } ?: return null
+            if (style.put(setting, bytes) != null) return null
+        }
+        return UserStyleData(style)
+    }
+
+    /** What a kept style weighs: the bytes of its ids and its values. */
+    fun keptSize(style: UserStyleData): Int = style.userStyleMap.entries.sumOf { (setting, value) -> setting.toByteArray().size + value.size }
+
     private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it) }
+
+    private fun unhex(text: String): ByteArray? {
+        if (text.length % 2 != 0 || !text.all { it in '0'..'9' || it in 'a'..'f' }) return null
+        return ByteArray(text.length / 2) { text.substring(2 * it, 2 * it + 2).toInt(16).toByte() }
+    }
 }

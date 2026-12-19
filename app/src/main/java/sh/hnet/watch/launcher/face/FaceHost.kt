@@ -36,6 +36,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -389,6 +390,37 @@ class FaceHost(
         if (!taken || connection !== current) return@async false
         settings.setFaceStyle(face, style.toUserStyleData())
         _look.update { it + 1 }
+        true
+    }
+
+    /**
+     * The style kept for [face] becomes [style] – null: none, the face's own choices again –, as a restored backup
+     * of the watch has it (bridge LOGIKA-5 §11). The face on the watch takes it at once, as it holds it: the face
+     * itself puts its own choice in place of whatever it doesn't know. Any other face has it kept for when it is next
+     * chosen. One job of the host, as [setStyle]; false when the face on the watch didn't take it, or while its own
+     * editor is open.
+     */
+    fun setKeptStyle(face: FaceId.Live, style: UserStyleData?): Deferred<Boolean> = scope.async {
+        // A face that is starting has read its kept style already: it is given the new one once it runs, or kept it
+        // for another time when it doesn't
+        if (_state.value.let { it is FaceState.Starting && it.face == face }) _state.first { it !is FaceState.Starting || it.face != face }
+        val current = connection?.takeIf { it.face == face }
+        if (current != null) {
+            if (editing) return@async false
+            val taken = withContext(Dispatchers.IO) {
+                try {
+                    current.client.updateWatchFaceInstance(instanceId(face.component), style ?: UserStyleData(emptyMap()))
+                    true
+                } catch (e: Exception) {
+                    // What went wrong, not its words: they may be the face's, about a style
+                    Log.w(TAG, "Watch face's kept style not set: ${e.javaClass.simpleName}")
+                    false
+                }
+            }
+            if (!taken || connection !== current) return@async false
+        }
+        if (style == null) settings.clearFaceStyle(face) else settings.setFaceStyle(face, style)
+        if (current != null) _look.update { it + 1 }
         true
     }
 
