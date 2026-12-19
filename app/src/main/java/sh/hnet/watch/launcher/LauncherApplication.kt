@@ -1,6 +1,5 @@
 package sh.hnet.watch.launcher
 
-import android.os.SystemClock
 import android.app.ActivityManager
 import android.app.Application
 import android.content.BroadcastReceiver
@@ -9,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.res.Configuration
+import android.os.SystemClock
 import android.os.UserManager
 import android.provider.Settings
 import android.util.Log
@@ -18,20 +18,24 @@ import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.plus
 import sh.hnet.watch.launcher.apps.AppRepository
 import sh.hnet.watch.launcher.device.ButtonPosition
-import sh.hnet.watch.launcher.device.PhoneConnection
-import sh.hnet.watch.launcher.media.Playback
 import sh.hnet.watch.launcher.device.DeviceProfile
+import sh.hnet.watch.launcher.device.PhoneConnection
 import sh.hnet.watch.launcher.device.PowerActions
 import sh.hnet.watch.launcher.device.TouchToWake
 import sh.hnet.watch.launcher.device.WakeController
 import sh.hnet.watch.launcher.device.WakeTarget
 import sh.hnet.watch.launcher.face.FaceHost
+import sh.hnet.watch.launcher.face.FacePictures
+import sh.hnet.watch.launcher.face.FacesProvider
 import sh.hnet.watch.launcher.lock.LockState
+import sh.hnet.watch.launcher.media.Playback
 import sh.hnet.watch.launcher.notifications.Notifications
 import sh.hnet.watch.launcher.quick.QuickSettings
 import sh.hnet.watch.launcher.settings.LauncherOption
@@ -75,6 +79,10 @@ class LauncherApplication : Application() {
     lateinit var playback: Playback
         private set
     lateinit var touch: TouchToWake
+        private set
+
+    /** The faces' pictures for the phone (FacesProvider); null until the watch is unlocked. */
+    @Volatile var facePictures: FacePictures? = null
         private set
 
     private val _optionValues = MutableStateFlow<Map<LauncherOption, Boolean>?>(null)
@@ -220,5 +228,13 @@ class LauncherApplication : Application() {
         }
         touch.follow(options.values.map { it.getValue(LauncherOption.TAP_TO_WAKE) }, wake.screenOn)
         scope.launch { settings.buttons.collect { _buttons.value = it } }
+        // The faces as the phone has them (FacesProvider): which is on the watch and how it fares, which the picker
+        // shows, and – from the pictures themselves – how the running one looks
+        if (facePictures == null) {
+            facePictures = FacePictures(this, scope, faceHost) { contentResolver.notifyChange(FacesProvider.URI, null) }.also { it.start() }
+            scope.launch {
+                combine(faceHost.state, faceHost.failed, settings.faceVisibility.distinctUntilChanged()) { _, _, _ -> }.collect { contentResolver.notifyChange(FacesProvider.URI, null) }
+            }
+        }
     }
 }

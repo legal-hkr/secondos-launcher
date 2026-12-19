@@ -109,7 +109,8 @@ fun LauncherNav(
     val screenOn by app.wake.screenOn.collectAsState()
     val lock by app.lock.status.collectAsState()
     var faces by remember { mutableStateOf(installedFaces(context)) }
-    var currentImage by remember { mutableStateOf<Bitmap?>(null) }
+    // With the face it is of: the face may change under an open picker (chosen from the phone)
+    var currentImage by remember { mutableStateOf<Pair<FaceId, Bitmap>?>(null) }
     var chargingRing by remember { mutableStateOf(false) }
     var openingPicker by remember { mutableStateOf(false) }
     var peek by remember { mutableStateOf<NotificationEntry?>(null) }
@@ -282,7 +283,8 @@ fun LauncherNav(
                         openingPicker = true
                         scope.launch {
                             faces = installedFaces(context)
-                            currentImage = app.faceHost.renderCurrent()
+                            val face = app.faceHost.state.value.face
+                            currentImage = app.faceHost.renderCurrent()?.let { face to it }
                             app.faceHost.dismissFailureNote()
                             // Only from the face: a crown press meanwhile went elsewhere
                             if (backStack.size == 1 && panels.panel == null) backStack.add(Route.Picker)
@@ -409,7 +411,7 @@ fun LauncherNav(
                             faces = shown,
                             current = current,
                             failed = failed,
-                            currentImage = currentImage,
+                            currentImage = currentImage?.takeIf { it.first == current }?.second,
                             canEdit = faceState is FaceState.Running,
                             visibleCount = faces.count { it.id == current || isVisible(it.id) },
                             status = status,

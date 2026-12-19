@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import sh.hnet.watch.launcher.device.DeviceProfile
+import sh.hnet.watch.launcher.face.FacesProvider
 import sh.hnet.watch.launcher.settings.optionsUri
 
 /** An app in the list (SPEC §3.5). */
@@ -60,6 +61,8 @@ class AppRepository(private val context: Context, private val profile: DevicePro
             .sortedWith { a, b -> collator.compare(a.label, b.label) }
         // The buttons' choices are these apps: the phone's list follows (the options' provider)
         context.contentResolver.notifyChange(optionsUri, null)
+        // A face may have come or gone with a package
+        context.contentResolver.notifyChange(FacesProvider.URI, null)
     }
 
     fun icon(app: AppEntry): Drawable? = activityInfo(app)?.getIcon(context.resources.displayMetrics.densityDpi)

@@ -14,6 +14,11 @@
     <permission
         android:name="sh.hnet.watch.permission.OPTIONS"
         android:protectionLevel="signature" />
+    <!-- The watch's faces – which is on the watch, which the picker shows – read and changed by the bridge for the
+         phone, through FacesProvider. Signature: the SecondOS apps only. -->
+    <permission
+        android:name="sh.hnet.watch.permission.FACES"
+        android:protectionLevel="signature" />
     <!-- System permissions of the watch's home (platform key, priv-app; privapp list in secondos-vendor) -->
     <uses-permission
         android:name="android.permission.SET_WALLPAPER_COMPONENT"
@@ -216,5 +221,10 @@
             android:authorities="sh.hnet.watch.launcher.options"
             android:exported="true"
             android:permission="sh.hnet.watch.permission.OPTIONS" />
+        <provider
+            android:name=".face.FacesProvider"
+            android:authorities="sh.hnet.watch.launcher.faces"
+            android:exported="true"
+            android:permission="sh.hnet.watch.permission.FACES" />
     </application>
 </manifest>

@@ -18,6 +18,8 @@ import androidx.wear.watchface.client.WatchUiState
 import androidx.wear.watchface.editor.EditorRequest
 import androidx.wear.watchface.editor.WatchFaceEditorContract
 import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -50,6 +52,12 @@ private const val CRASH_WINDOW_MS = 60_000L
 
 /** Time a face may take to draw itself for the picker. */
 private const val RENDER_MS = 2000L
+
+/**
+ * Nothing is hosted yet: the launcher just started and the face to host isn't chosen. The own face is never
+ * "starting" otherwise – it is drawn by the launcher at once.
+ */
+val FaceState.pending: Boolean get() = this == FaceState.Starting(FaceId.Own)
 
 /** What the face host shows. */
 sealed interface FaceState {
@@ -90,6 +98,19 @@ class FaceHost(
     private val _state = MutableStateFlow<FaceState>(FaceState.Starting(FaceId.Own))
     val state: StateFlow<FaceState> = _state.asStateFlow()
 
+    private val _failed = MutableStateFlow<Set<FaceId.Live>>(emptySet())
+
+    /**
+     * The faces that didn't start when they were last chosen, until they do or the launcher starts again: the phone
+     * marks them among the others (bridge LOGIKA-5 §8) – the watch's own list marks only the current one.
+     */
+    val failed: StateFlow<Set<FaceId.Live>> = _failed.asStateFlow()
+
+    private val _look = MutableStateFlow(0)
+
+    /** Counts what may have changed how the running face looks – it became ready to draw, its editor committed a style –, for a picture of it kept elsewhere. */
+    val look: StateFlow<Int> = _look.asStateFlow()
+
     private var job: Job? = null
     private var lastCrashAt = 0L
 
@@ -99,6 +120,7 @@ class FaceHost(
         val control: WatchFaceControlClient,
         val client: InteractiveWatchFaceClient,
         val disconnectListener: InteractiveWatchFaceClient.ClientDisconnectListener,
+        val readyListener: InteractiveWatchFaceClient.OnWatchFaceReadyListener,
         val editor: EditorServiceClient?,
         val editorListener: EditorListener,
     )
@@ -146,6 +168,7 @@ class FaceHost(
                 _state.value = FaceState.Starting(face)
                 try {
                     connection = connect(face)
+                    _failed.update { it - face }
                     _state.value = FaceState.Running(face)
                     Log.i(TAG, "Watch face hosted: ${face.component.flattenToShortString()}")
                 } catch (e: TimeoutCancellationException) {
@@ -211,19 +234,30 @@ class FaceHost(
         }
         liveClient = client
         client.addClientDisconnectListener(disconnectListener, context.mainExecutor)
+        // The instance is there before the face has built itself: the face says when it can draw, and only then is a
+        // picture of it worth taking (review: one asked for earlier waited out its time and came back empty)
+        val readyListener = object : InteractiveWatchFaceClient.OnWatchFaceReadyListener {
+            override fun onWatchFaceReady() {
+                if (liveClient === client) _look.update { it + 1 }
+            }
+        }
+        quietly { client.addOnWatchFaceReadyListener(context.mainExecutor, readyListener) }
         // The face's editor commits its style here; the host keeps it (LauncherSettings.faceStyle)
         val editorListener = object : EditorListener {
             override fun onEditorStateChanged(editorState: EditorState) {
                 // Only the current face's editor reports here (the listener is on its own control service)
                 Log.i(TAG, "Editor closed: commit ${editorState.shouldCommitChanges}, ${editorState.userStyle.userStyleMap.size} style settings, id ${editorState.watchFaceId.id}")
                 if (!editorState.shouldCommitChanges) return
-                scope.launch { settings.setFaceStyle(face, editorState.userStyle) }
+                scope.launch {
+                    settings.setFaceStyle(face, editorState.userStyle)
+                    _look.update { it + 1 }
+                }
             }
         }
         val editor = runCatching { control.getEditorServiceClient().also { it.addListener(editorListener, context.mainExecutor) } }
             .onFailure { Log.w(TAG, "No editor service: ${face.component.flattenToShortString()}", it) }
             .getOrNull()
-        return Connection(face, control, client, disconnectListener, editor, editorListener)
+        return Connection(face, control, client, disconnectListener, readyListener, editor, editorListener)
     }
 
     private fun onCrash(face: FaceId.Live) {
@@ -245,6 +279,7 @@ class FaceHost(
     private fun fail(face: FaceId.Live) {
         close()
         setBlank()
+        _failed.update { it + face }
         _state.value = FaceState.Failed(face)
     }
 
@@ -255,12 +290,22 @@ class FaceHost(
     }
 
     /** The current face drawn now, for the picker's entrance (SPEC §3.4, LOGIKA §5); null when it isn't running. */
-    suspend fun renderCurrent(): Bitmap? {
+    suspend fun renderCurrent(): Bitmap? = render(Instant.now())
+
+    /**
+     * The current face as a picture of it, for the phone (bridge LOGIKA-5 §8): drawn at the time a face's preview
+     * usually shows, 10:08:32, of today – a picture that isn't taken for the time now. A face draws the moment it
+     * is given for a picture as a time in UTC (androidx WatchFaceImpl.renderWatchFaceToBitmap; review), so that is
+     * how the moment is made. Null when the face isn't running or doesn't draw in time.
+     */
+    suspend fun renderPreview(): Bitmap? = render(LocalDate.now().atTime(10, 8, 32).toInstant(ZoneOffset.UTC))
+
+    private suspend fun render(instant: Instant): Bitmap? {
         val client = connection?.client ?: return null
         // A blocking binder call: it runs apart, and a face that hangs only costs the picker its entrance image
         val rendering = scope.async(Dispatchers.IO) {
             try {
-                client.renderWatchFaceToBitmap(RenderParameters.DEFAULT_INTERACTIVE, Instant.now(), null, null)
+                client.renderWatchFaceToBitmap(RenderParameters.DEFAULT_INTERACTIVE, instant, null, null)
             } catch (e: Exception) {
                 Log.w(TAG, "Watch face not rendered", e)
                 null
@@ -293,6 +338,7 @@ class FaceHost(
         val current = connection ?: return
         connection = null
         quietly { current.client.removeClientDisconnectListener(current.disconnectListener) }
+        quietly { current.client.removeOnWatchFaceReadyListener(current.readyListener) }
         quietly { current.editor?.removeListener(current.editorListener) }
         quietly { current.client.close() }
         quietly { current.control.close() }
