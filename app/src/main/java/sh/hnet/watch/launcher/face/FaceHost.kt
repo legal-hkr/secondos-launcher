@@ -19,6 +19,7 @@ import androidx.wear.watchface.editor.EditorRequest
 import androidx.wear.watchface.editor.WatchFaceEditorContract
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.ZoneOffset
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -289,8 +290,12 @@ class FaceHost(
             .onFailure { Log.e(TAG, "Blank wallpaper not set", it) }
     }
 
-    /** The current face drawn now, for the picker's entrance (SPEC §3.4, LOGIKA §5); null when it isn't running. */
-    suspend fun renderCurrent(): Bitmap? = render(Instant.now())
+    /**
+     * The current face drawn now, for the picker's entrance (SPEC §3.4, LOGIKA §5); null when it isn't running. A face
+     * draws the moment it is given for a picture as a time in UTC, so the moment given reads in UTC as the watch's own
+     * clock does now: the picture showed the hour of another zone (bridge LOGIKA-5 §9).
+     */
+    suspend fun renderCurrent(): Bitmap? = render(LocalDateTime.now().toInstant(ZoneOffset.UTC))
 
     /**
      * The current face as a picture of it, for the phone (bridge LOGIKA-5 §8): drawn at the time a face's preview
