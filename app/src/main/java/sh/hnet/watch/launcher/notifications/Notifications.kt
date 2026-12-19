@@ -7,14 +7,17 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.ImageDecoder
 import android.graphics.drawable.Icon
 import android.os.Bundle
 import android.os.SystemClock
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import android.net.Uri
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.os.BundleCompat
+import java.io.IOException
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import android.app.RemoteInput
@@ -67,9 +70,25 @@ data class NotificationItem(
      */
     val fromPhone: Boolean = false,
     val icon: PhoneIcon? = null,
+    /**
+     * Whose it is (the notification's large icon: in a conversation the other person's or the group's picture), shown
+     * round in the app icon's place (bridge LOGIKA-4 D76). For one from the phone the same picture is the same hash;
+     * a watch app's is taken as new with each post.
+     */
+    val avatar: PhoneIcon? = null,
+    /** A conversation's messages, oldest first (`MessagingStyle`), for its own screen; empty for anything else. */
+    val messages: List<NotificationMessage> = emptyList(),
     /** Shown as a locked watch shows a private notification: the public version or "New notification" ([forLockedWatch]). */
     val redacted: Boolean = false,
 )
+
+/**
+ * One message of a conversation. [sender]: who wrote it, the user included; null where the notification's title
+ * already names them (a chat between two). [time]: when it was sent, 0 when the app didn't say. [text]: its words, if it has any. [picture]: the picture it carries, by
+ * address ([Notifications.messagePicture]); [pictureText] stands in for it where the picture can't be shown, as
+ * Android has it.
+ */
+data class NotificationMessage(val sender: String?, val time: Long, val text: String, val picture: Uri? = null, val pictureText: String = "")
 
 /**
  * A phone app's icon as a notification from the phone carries it. The same icon is the same [hash] (the bridge names
@@ -238,6 +257,26 @@ class Notifications(private val context: Context) {
         return BundleCompat.getParcelable(sbn.notification.extras, Notification.EXTRA_PICTURE, Bitmap::class.java)
     }
 
+    /**
+     * The picture a conversation's message carries ([NotificationMessage.picture]), for the notification's own screen.
+     * Android lets a notification listener read what a notification names. Not on the main thread: it is read from
+     * the notification's app.
+     */
+    fun messagePicture(uri: Uri): Bitmap? = try {
+        // Read small: no larger than the screen
+        val screen = context.resources.displayMetrics.let { maxOf(it.widthPixels, it.heightPixels) }
+        ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->
+            val longer = maxOf(info.size.width, info.size.height)
+            if (longer > screen) decoder.setTargetSampleSize(longer / screen)
+        }
+    } catch (e: IOException) {
+        null
+    } catch (e: RuntimeException) {
+        // No access to it any more, or not a picture after all. The class only: a message could name the picture
+        Log.w(TAG, "Picture not read: ${e.javaClass.simpleName}")
+        null
+    }
+
     private fun reload() {
         val service = listener ?: return
         val active = try {
@@ -284,12 +323,29 @@ class Notifications(private val context: Context) {
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
         val big = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
         // Who wrote each message, the user included; not the name the title already shows, as in a chat between two
-        val messages = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(n)?.let { style ->
-            style.messages.joinToString("\n") { m ->
-                val sender = (m.person ?: style.user).name?.toString()?.takeIf { it.isNotBlank() && it != title }
-                listOfNotNull(sender, m.text?.toString()).joinToString(": ")
+        val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(n)
+        // Who wrote each message, the user included; not the name the title already shows, as in a chat between two
+        val posted = style?.messages.orEmpty()
+        val conversation = buildList<NotificationMessage> {
+            posted.forEachIndexed { index, m ->
+                val sender = (m.person ?: style?.user)?.name?.toString()?.takeIf { it.isNotBlank() && it != title }
+                val words = m.text?.toString().orEmpty()
+                val picture = m.dataUri?.takeIf { m.dataMimeType?.startsWith("image/") == true }
+                // An app posts a message's words and its picture as two messages of the same moment and sender (Android
+                // shows a message's picture in place of its text): one message here (owner's test: they stood apart)
+                val before = posted.getOrNull(index - 1)
+                val last = lastOrNull()
+                if (last != null && before != null && before.timestamp == m.timestamp && before.person?.key == m.person?.key && before.person?.name == m.person?.name && last.sender == sender && (last.picture == null) != (picture == null)) {
+                    this[lastIndex] = if (picture != null) last.copy(picture = picture, pictureText = words) else last.copy(text = words)
+                } else if (picture != null) {
+                    add(NotificationMessage(sender, m.timestamp, "", picture, words))
+                } else {
+                    add(NotificationMessage(sender, m.timestamp, words))
+                }
             }
-        }
+            // Neither words nor a picture (a sound, a sticker without a text): nothing to show
+        }.filter { it.text.isNotBlank() || it.picture != null }
+        val messages = conversation.takeIf { it.isNotEmpty() }?.joinToString("\n") { m -> listOfNotNull(m.sender, listOf(m.text, m.pictureText).filter(String::isNotBlank).joinToString(" ").takeIf(String::isNotBlank)).joinToString(": ") }
         val pm = context.packageManager
         // Another app's name only from the bridge, which holds the system's permission for it: otherwise any app could pass for another
         val phoneApp = extras.getString(EXTRA_SUBSTITUTE_APP_NAME)?.takeIf {
@@ -317,6 +373,8 @@ class Notifications(private val context: Context) {
             hasPicture = extras.containsKey(Notification.EXTRA_PICTURE),
             fromPhone = phoneApp != null,
             icon = if (phoneApp != null) extras.getString(EXTRA_ICON_HASH)?.let { hash -> n.smallIcon?.let { PhoneIcon(hash, it) } } else null,
+            messages = conversation,
+            avatar = n.getLargeIcon()?.let { PhoneIcon(extras.getString(EXTRA_AVATAR_HASH)?.takeIf { phoneApp != null } ?: "${sbn.key}@${sbn.postTime}", it) },
             lockscreen = LockscreenFacts(
                 visibility = n.visibility,
                 visibilityOverride = ranking?.let { LockscreenVisibility.override(it) } ?: LockscreenVisibility.NO_OVERRIDE,
@@ -339,6 +397,9 @@ class Notifications(private val context: Context) {
 
         /** The bridge's name for the phone app's icon in the notification (its `PhoneNotifications`); absent while the watch waits for the icon. */
         private const val EXTRA_ICON_HASH = "sh.hnet.watch.bridge.icon"
+
+        /** The large icon's hash in a notification from the phone (the bridge's `PhoneNotifications`). */
+        private const val EXTRA_AVATAR_HASH = "sh.hnet.watch.bridge.avatar"
         private const val PERMISSION_SUBSTITUTE_APP_NAME = "android.permission.SUBSTITUTE_NOTIFICATION_APP_NAME"
 
         fun listenerComponent(context: Context) = ComponentName(context, LauncherNotificationListener::class.java)

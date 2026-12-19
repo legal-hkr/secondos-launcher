@@ -1,5 +1,6 @@
 package sh.hnet.watch.launcher.ui
 
+import android.net.Uri
 import android.app.PendingIntent
 import sh.hnet.watch.launcher.notifications.ReplyInput
 import sh.hnet.watch.launcher.media.Playback
@@ -19,6 +20,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -26,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -33,6 +36,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -70,6 +74,7 @@ import androidx.wear.compose.material3.SwipeToReveal
 import androidx.wear.compose.material3.rememberRevealState
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.TimeText
+import androidx.wear.compose.material3.TitleCard
 import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
 import kotlinx.coroutines.Dispatchers
@@ -231,7 +236,8 @@ fun NotificationCard(
         transformation = transformation,
         border = if (item.ongoing) CardDefaults.outlinedCardBorder() else null,
         colors = if (item.ongoing) CardDefaults.outlinedCardColors() else CardDefaults.cardColors(),
-        appImage = { AppIcon(item, appIcon, Modifier.size(16.dp)) },
+        // A group is its app's: one member's avatar would stand for them all
+        appImage = { AppIcon(item, appIcon, Modifier.size(16.dp), avatar = !entry.isGroup) },
         appName = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -251,12 +257,22 @@ fun NotificationCard(
     }
 }
 
+/** When a message was sent, as the watch's language and clock write it: the time, with the date for another day than today. */
+@Composable
+private fun messageTime(time: Long): String {
+    val context = LocalContext.current
+    val date = if (DateUtils.isToday(time)) 0 else DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_ABBREV_MONTH or DateUtils.FORMAT_NO_YEAR
+    return DateUtils.formatDateTime(context, time, DateUtils.FORMAT_SHOW_TIME or date)
+}
+
 /** One notification in full (SPEC §3.7.3): the whole text, the picture, the actions, Open, Dismiss. */
 @Composable
 fun NotificationScreen(
     item: NotificationItem,
     appIcon: (String) -> Drawable?,
     picture: suspend () -> Bitmap?,
+    /** The picture a conversation's message carries, by its address. */
+    messagePicture: suspend (Uri) -> Bitmap?,
     /** The content's intent: a tap on the text, or Open. */
     onOpen: (PendingIntent) -> Unit,
     onAction: (NotificationAction) -> Unit,
@@ -266,8 +282,19 @@ fun NotificationScreen(
 ) {
     val state = rememberTransformingLazyColumnState()
     val spec = rememberTransformationSpec()
-    val image by produceState<ImageBitmap?>(null, item.key) {
-        if (item.hasPicture) value = withContext(Dispatchers.IO) { picture()?.asImageBitmap() }
+    // Read again when the notification changes: a picture from the phone comes a moment after its notification (review)
+    val image by produceState<ImageBitmap?>(null, item.key, item.hasPicture, item.time, item.fullText) {
+        value = if (item.hasPicture) withContext(Dispatchers.IO) { picture()?.asImageBitmap() } else null
+    }
+    // The messages' pictures, read once for the screen, not by each row as it scrolls into view (review: every return
+    // showed the words first and the list jumped); the same picture is the same address
+    val messagePictures = remember(item.key) { mutableStateMapOf<Uri, ImageBitmap>() }
+    val wanted = item.messages.mapNotNull { it.picture }.distinct()
+    LaunchedEffect(item.key, wanted) {
+        messagePictures.keys.retainAll(wanted.toSet())
+        wanted.forEach { uri ->
+            if (uri !in messagePictures) withContext(Dispatchers.IO) { messagePicture(uri)?.asImageBitmap() }?.let { messagePictures[uri] = it }
+        }
     }
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         ScreenScaffold(
@@ -290,7 +317,36 @@ fun NotificationScreen(
                     }
                 }
                 item { Text(item.title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.transformedHeight(this, spec)) }
-                if (item.fullText.isNotEmpty()) {
+                // A conversation: its messages one after another, each with who wrote it and its picture in its place
+                // (bridge LOGIKA-4 D78); a tap on one runs the content intent too
+                if (item.messages.isNotEmpty()) {
+                    items(item.messages.size) { index ->
+                        val message = item.messages[index]
+                        val content = item.contentIntent
+                        // Until it is read, and when it can't be: the message's words, which stand in for it
+                        val shown = message.picture?.let { messagePictures[it] }
+                        // A card each, as the list's rows: on the black background one message couldn't be told from the
+                        // next (owner's test). Wear M3's title card with its own colors, type and transformation: who wrote
+                        // it and when in its header, apart from the words (owner)
+                        TitleCard(
+                            onClick = { if (content != null) onOpen(content) },
+                            title = { message.sender?.let { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
+                            time = if (message.time > 0) ({ Text(messageTime(message.time)) }) else null,
+                            modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                            transformation = SurfaceTransformation(spec),
+                        ) {
+                            Column(Modifier.fillMaxWidth()) {
+                                // The picture, its words under it: as the phone's Messages and other messengers have it (owner)
+                                if (shown != null) {
+                                    Image(shown, contentDescription = message.pictureText.takeIf { it.isNotBlank() }, contentScale = ContentScale.FillWidth, modifier = Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium))
+                                } else if (message.pictureText.isNotBlank()) {
+                                    Text(message.pictureText, style = MaterialTheme.typography.bodyMedium)
+                                }
+                                if (message.text.isNotBlank()) Text(message.text, style = MaterialTheme.typography.bodyMedium, modifier = if (message.picture != null) Modifier.padding(top = 4.dp) else Modifier)
+                            }
+                        }
+                    }
+                } else if (item.fullText.isNotEmpty()) {
                     item {
                         // A tap on the text runs the content intent too (Android's standard, SPEC §3.7.3)
                         val content = item.contentIntent
@@ -331,7 +387,7 @@ fun NotificationScreen(
                             modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
                             transformation = SurfaceTransformation(spec),
                             colors = ButtonDefaults.filledTonalButtonColors(),
-                            icon = { AppIcon(item, appIcon, Modifier.size(ButtonDefaults.IconSize)) },
+                            icon = { AppIcon(item, appIcon, Modifier.size(ButtonDefaults.IconSize), avatar = false) },
                             label = { Text(stringResource(R.string.button_open)) },
                         )
                     }
@@ -431,12 +487,26 @@ private fun PhoneMark() {
     Icon(painterResource(R.drawable.ic_mobile), contentDescription = stringResource(R.string.label_from_phone), modifier = Modifier.padding(start = 4.dp).size(12.dp))
 }
 
-/** The notification's app icon: the watch app's, or for a notification from the phone the one it carries. */
+/**
+ * Whose notification it is: its avatar, round, when it carries one (bridge LOGIKA-4 D76); else the app's icon – the
+ * watch app's, or for a notification from the phone the one it carries.
+ */
 @Composable
-private fun AppIcon(item: NotificationItem, appIcon: (String) -> Drawable?, modifier: Modifier) {
+private fun AppIcon(item: NotificationItem, appIcon: (String) -> Drawable?, modifier: Modifier, avatar: Boolean = true) {
     val context = LocalContext.current
+    val shownAvatar = item.avatar.takeIf { avatar }
+    val avatarImage by produceState<ImageBitmap?>(null, shownAvatar) {
+        value = shownAvatar?.let { withContext(Dispatchers.IO) { it.icon.loadDrawable(context)?.toBitmap()?.asImageBitmap() } }
+    }
     val icon by produceState<ImageBitmap?>(null, item.packageName, item.icon) {
         value = withContext(Dispatchers.IO) { (item.icon?.icon?.loadDrawable(context) ?: appIcon(item.packageName))?.toBitmap()?.asImageBitmap() }
     }
-    Box(modifier) { icon?.let { Image(it, contentDescription = null, modifier = Modifier.fillMaxSize()) } }
+    Box(modifier) {
+        val picture = avatarImage
+        if (shownAvatar != null && picture != null) {
+            Image(picture, contentDescription = null, modifier = Modifier.fillMaxSize().clip(CircleShape), contentScale = ContentScale.Crop)
+        } else {
+            icon?.let { Image(it, contentDescription = null, modifier = Modifier.fillMaxSize()) }
+        }
+    }
 }

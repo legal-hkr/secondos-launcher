@@ -69,6 +69,8 @@ fun NotificationItem.forLockedWatch(settings: LockscreenSettings): NotificationI
         fullText = publicVersion?.text.orEmpty(),
         actions = emptyList(),
         hasPicture = false,
+        avatar = null,
+        messages = emptyList(),
         redacted = true,
     )
 }

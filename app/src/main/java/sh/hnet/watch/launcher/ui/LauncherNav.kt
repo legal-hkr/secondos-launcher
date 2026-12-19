@@ -308,15 +308,21 @@ fun LauncherNav(
                 exit = if (reducedMotion) ExitTransition.None else slideOutVertically { it },
                 modifier = Modifier.align(Alignment.BottomCenter),
             ) {
-                lastPeek?.let { shown ->
-                    Box(
-                        Modifier.pointerInput(shown) {
-                            detectVerticalDragGestures { _, dy -> if (dy > 8f) peek = null }
-                        },
-                    ) {
-                        PeekCard(shown, appIcon) {
-                            peek = null
-                            openNotification(shown)
+                lastPeek?.let { first ->
+                    // As the notification is now: its avatar comes a moment after it, and a watch locked meanwhile
+                    // shows what a locked watch shows (review). Gone already: as it was, while the card slides away
+                    val now = items.firstOrNull { it.key == first.newest.key }
+                    val card = if (now == null) first else shown(now)?.let { NotificationEntry(it, 1, listOf(it.key)) }
+                    if (card != null) {
+                        Box(
+                            Modifier.pointerInput(card.newest.key) {
+                                detectVerticalDragGestures { _, dy -> if (dy > 8f) peek = null }
+                            },
+                        ) {
+                            PeekCard(card, appIcon) {
+                                peek = null
+                                openNotification(card)
+                            }
                         }
                     }
                 }
@@ -474,6 +480,7 @@ fun LauncherNav(
                                 item = item,
                                 appIcon = appIcon,
                                 picture = { app.notifications.picture(item.key) },
+                                messagePicture = { app.notifications.messagePicture(it) },
                                 // Reached only after the PIN on a locked watch (the face comes back as the screen
                                 // goes off); gated still, as everything acting on a notification (D35)
                                 onOpen = { intent ->
