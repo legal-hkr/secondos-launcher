@@ -233,8 +233,13 @@ class LauncherApplication : Application() {
         if (facePictures == null) {
             facePictures = FacePictures(this, scope, faceHost) { contentResolver.notifyChange(FacesProvider.URI, null) }.also { it.start() }
             scope.launch {
-                combine(faceHost.state, faceHost.failed, settings.faceVisibility.distinctUntilChanged()) { _, _, _ -> }.collect { contentResolver.notifyChange(FacesProvider.URI, null) }
+                // Also when the running face says its settings, and when a style is kept for it (its editor, the phone):
+                // the picture may stay as it was, and the phone follows the values (review)
+                combine(faceHost.state, faceHost.failed, faceHost.look, faceHost.schema, settings.faceVisibility.distinctUntilChanged()) { _, _, _, _, _ -> }
+                    .collect { contentResolver.notifyChange(FacesProvider.URI, null) }
             }
+            // The face's own editor is over the home: once the home is in front again, the editor is gone, whatever it said
+            scope.launch { homeFront.collect { front -> if (front) faceHost.editEnded() } }
         }
     }
 }

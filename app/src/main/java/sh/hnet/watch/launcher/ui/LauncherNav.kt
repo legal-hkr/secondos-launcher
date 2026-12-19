@@ -419,7 +419,7 @@ fun LauncherNav(
                                 app.faceHost.select(face)
                                 backStack.retainAll(listOf(Route.Face))
                             },
-                            onEdit = { face -> if (!tryStart(app.faceHost.editIntent(face))) cantOpen = true },
+                            onEdit = { face -> if (tryStart(app.faceHost.editIntent(face))) app.faceHost.editStarted() else cantOpen = true },
                             onAllFaces = { backStack.add(Route.AllFaces) },
                             reducedMotion = reducedMotion,
                         )

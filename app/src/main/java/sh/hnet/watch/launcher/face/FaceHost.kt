@@ -17,12 +17,16 @@ import androidx.wear.watchface.client.WatchFaceId
 import androidx.wear.watchface.client.WatchUiState
 import androidx.wear.watchface.editor.EditorRequest
 import androidx.wear.watchface.editor.WatchFaceEditorContract
+import androidx.wear.watchface.style.UserStyle
+import androidx.wear.watchface.style.UserStyleData
+import androidx.wear.watchface.style.UserStyleSchema
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneOffset
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
@@ -34,6 +38,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import sh.hnet.watch.launcher.device.DeviceProfile
@@ -53,6 +58,10 @@ private const val CRASH_WINDOW_MS = 60_000L
 
 /** Time a face may take to draw itself for the picker. */
 private const val RENDER_MS = 2000L
+
+/** How many times, and how far apart, a face is asked for its settings when it doesn't answer. */
+private const val SCHEMA_ATTEMPTS = 3
+private const val SCHEMA_RETRY_MS = 3000L
 
 /**
  * Nothing is hosted yet: the launcher just started and the face to host isn't chosen. The own face is never
@@ -111,6 +120,30 @@ class FaceHost(
 
     /** Counts what may have changed how the running face looks – it became ready to draw, its editor committed a style –, for a picture of it kept elsewhere. */
     val look: StateFlow<Int> = _look.asStateFlow()
+
+    private val _schema = MutableStateFlow<Pair<FaceId.Live, UserStyleSchema>?>(null)
+
+    /**
+     * The running face's settings, once it is ready and has said them (bridge LOGIKA-5 §10: editing a face from the
+     * phone); null with no face running, and until then.
+     */
+    val schema: StateFlow<Pair<FaceId.Live, UserStyleSchema>?> = _schema.asStateFlow()
+
+    /**
+     * The running face's own editor is open on the watch ([editStarted] to the editor's word, or the home coming back
+     * in front): it edits the running instance with a style of its own and puts its own back when it is left, so
+     * nothing else may change the face meanwhile – not its style, not which face it is (review).
+     */
+    @Volatile var editing = false
+        private set
+
+    fun editStarted() {
+        editing = true
+    }
+
+    fun editEnded() {
+        editing = false
+    }
 
     private var job: Job? = null
     private var lastCrashAt = 0L
@@ -239,7 +272,27 @@ class FaceHost(
         // picture of it worth taking (review: one asked for earlier waited out its time and came back empty)
         val readyListener = object : InteractiveWatchFaceClient.OnWatchFaceReadyListener {
             override fun onWatchFaceReady() {
-                if (liveClient === client) _look.update { it + 1 }
+                if (liveClient !== client) return
+                _look.update { it + 1 }
+                // Its settings, asked for apart: a call into the face's process; asked again a few times when it fails
+                scope.launch {
+                    repeat(SCHEMA_ATTEMPTS) { attempt ->
+                        if (attempt > 0) delay(SCHEMA_RETRY_MS)
+                        if (liveClient !== client) return@launch
+                        val schema = withContext(Dispatchers.IO) {
+                            try {
+                                client.userStyleSchema
+                            } catch (e: Exception) {
+                                Log.w(TAG, "Watch face's settings not read", e)
+                                null
+                            }
+                        }
+                        if (schema != null) {
+                            if (liveClient === client) _schema.value = face to schema
+                            return@launch
+                        }
+                    }
+                }
             }
         }
         quietly { client.addOnWatchFaceReadyListener(context.mainExecutor, readyListener) }
@@ -248,6 +301,7 @@ class FaceHost(
             override fun onEditorStateChanged(editorState: EditorState) {
                 // Only the current face's editor reports here (the listener is on its own control service)
                 Log.i(TAG, "Editor closed: commit ${editorState.shouldCommitChanges}, ${editorState.userStyle.userStyleMap.size} style settings, id ${editorState.watchFaceId.id}")
+                editing = false
                 if (!editorState.shouldCommitChanges) return
                 scope.launch {
                     settings.setFaceStyle(face, editorState.userStyle)
@@ -305,12 +359,51 @@ class FaceHost(
      */
     suspend fun renderPreview(): Bitmap? = render(LocalDate.now().atTime(10, 8, 32).toInstant(ZoneOffset.UTC))
 
-    private suspend fun render(instant: Instant): Bitmap? {
+    /**
+     * The running face's style as the host keeps it – what its editor or the phone set last, the face's own defaults
+     * for the rest –, or null when [face] isn't the one running or hasn't said its settings yet. There is no asking a
+     * face for its style: the host is who gives it.
+     */
+    suspend fun style(face: FaceId.Live): UserStyle? {
+        val schema = _schema.value?.takeIf { it.first == face }?.second ?: return null
+        return UserStyle(settings.faceStyle(face) ?: UserStyleData(emptyMap()), schema)
+    }
+
+    /**
+     * Gives the running face [style] at once and keeps it as the face's, as its own editor's commit is kept (the
+     * phone's change, bridge LOGIKA-5 §10); false when [face] isn't the one running, its editor is open, or it doesn't
+     * take the style. The work is the host's own and goes to its end whoever stops waiting for it: a face that took
+     * the style a moment late has it kept all the same (review).
+     */
+    fun setStyle(face: FaceId.Live, style: UserStyle): Deferred<Boolean> = scope.async {
+        val current = connection?.takeIf { it.face == face && !editing } ?: return@async false
+        val taken = withContext(Dispatchers.IO) {
+            try {
+                current.client.updateWatchFaceInstance(instanceId(face.component), style)
+                true
+            } catch (e: Exception) {
+                Log.w(TAG, "Watch face's style not set", e)
+                false
+            }
+        }
+        if (!taken || connection !== current) return@async false
+        settings.setFaceStyle(face, style.toUserStyleData())
+        _look.update { it + 1 }
+        true
+    }
+
+    /** The running face as a picture of it with [style] in place of its own, nothing applied: how an option would look. */
+    suspend fun renderStyled(face: FaceId.Live, style: UserStyle): Bitmap? {
+        if (connection?.face != face || editing) return null
+        return render(LocalDate.now().atTime(10, 8, 32).toInstant(ZoneOffset.UTC), style)
+    }
+
+    private suspend fun render(instant: Instant, style: UserStyle? = null): Bitmap? {
         val client = connection?.client ?: return null
         // A blocking binder call: it runs apart, and a face that hangs only costs the picker its entrance image
         val rendering = scope.async(Dispatchers.IO) {
             try {
-                client.renderWatchFaceToBitmap(RenderParameters.DEFAULT_INTERACTIVE, instant, null, null)
+                client.renderWatchFaceToBitmap(RenderParameters.DEFAULT_INTERACTIVE, instant, style, null)
             } catch (e: Exception) {
                 Log.w(TAG, "Watch face not rendered", e)
                 null
@@ -340,6 +433,8 @@ class FaceHost(
     /** Closes the current connection; each call may fail on a dead face process (DeadObjectException). */
     private fun close() {
         liveClient = null
+        editing = false
+        _schema.value = null
         val current = connection ?: return
         connection = null
         quietly { current.client.removeClientDisconnectListener(current.disconnectListener) }

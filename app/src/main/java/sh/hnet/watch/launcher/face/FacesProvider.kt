@@ -6,9 +6,12 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.UserManager
 import androidx.core.net.toUri
+import androidx.core.os.BundleCompat
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import sh.hnet.watch.launcher.LauncherApplication
 
@@ -22,10 +25,16 @@ import sh.hnet.watch.launcher.LauncherApplication
  *   whether the picker shows it ([VISIBLE]), whether it has settings to edit ([EDITABLE]) and whether it didn't start
  *   when last chosen ([FAILED]); the system's own face says so ([SYSTEM]) –, the [CURRENT] face's id (empty when that face is gone) and its [PHASE];
  * - [METHOD_SET]: the face named by the argument becomes the current one, as chosen in the picker, and is shown in
- *   the picker if it was hidden;
+ *   the picker if it was hidden; not while the running face's own editor is open on the watch;
  * - [METHOD_VISIBLE]: the face named by the argument is shown in the picker or not ([VISIBLE] in the extras); the
  *   current face can't be hidden;
- * - [METHOD_PICTURE]: the picture named by the hash in the argument, as [BYTES] (WebP).
+ * - [METHOD_PICTURE]: the picture named by the hash in the argument, as [BYTES] (WebP);
+ * - [METHOD_STYLE]: the settings of the face named by the argument and their values ([FaceStyles]) – for the face
+ *   that runs and has said them; an empty answer for any other;
+ * - [METHOD_SET_STYLE]: the running face takes the [EXTRA_VALUES] of the extras at once, and keeps them; not while
+ *   its own editor is open on the watch;
+ * - [METHOD_PREVIEW]: the running face drawn with the [EXTRA_VALUES] of the extras in place of its own, nothing
+ *   applied; the picture's hash in [PICTURE].
  *
  * A change of any of it is told on [URI].
  */
@@ -43,6 +52,8 @@ class FacesProvider : ContentProvider() {
                 if (state.pending) return null
                 val visibility = runBlocking { app.settings.faceVisibility.first() }
                 val failed = app.faceHost.failed.value
+                // What the running face has said of its settings: whether it has any is known, not guessed from its editor
+                val schema = app.faceHost.schema.value
                 val faces = installedFaces(app)
                 pictures.of(app.apps.reading)
                 Bundle().apply {
@@ -55,7 +66,7 @@ class FacesProvider : ContentProvider() {
                                     putString(NAME, face.name)
                                     pictures.hash(face.id)?.let { putString(PICTURE, it) }
                                     putBoolean(VISIBLE, visibility.isVisible(face.id))
-                                    putBoolean(EDITABLE, face.hasEditor)
+                                    putBoolean(EDITABLE, if (schema?.first == face.id) FaceStyles.editable(schema.second) else face.hasEditor)
                                     putBoolean(FAILED, face.id in failed)
                                     putBoolean(SYSTEM, face.id == FaceId.Own)
                                 }
@@ -76,6 +87,8 @@ class FacesProvider : ContentProvider() {
             }
             METHOD_SET -> {
                 val face = installed(app, arg) ?: return null
+                // The running face's editor is open on the watch: it would lose its face under its hands (review)
+                if (app.faceHost.editing) return null
                 // A face chosen from the phone is one of the user's faces: a hidden one is shown in the picker from now
                 // on (faces SPEC §5.4; the watch's own picker can't choose a hidden face at all)
                 runBlocking { if (!app.settings.faceVisibility.first().isVisible(face)) app.settings.setFaceVisible(face, true) }
@@ -102,6 +115,38 @@ class FacesProvider : ContentProvider() {
                     pictures.bytes(hash)
                 }
             }?.let { bytes -> Bundle().apply { putByteArray(BYTES, bytes) } }
+            METHOD_STYLE -> {
+                val face = installed(app, arg) as? FaceId.Live ?: return null
+                val schema = app.faceHost.schema.value?.takeIf { it.first == face }?.second ?: return Bundle()
+                val style = runBlocking { withTimeoutOrNull(STYLE_MS) { withContext(Dispatchers.Main) { app.faceHost.style(face) } } } ?: return Bundle()
+                Bundle().apply {
+                    // The settings are there, if none a person can change, once the face has said them: without them the answer has none
+                    putParcelableArrayList(EXTRA_SETTINGS, FaceStyles.settings(schema) { key, icon -> pictures.icon(schema, key, icon) })
+                    putParcelableArrayList(EXTRA_VALUES, FaceStyles.values(style))
+                }
+            }
+            METHOD_SET_STYLE -> {
+                val face = installed(app, arg) as? FaceId.Live ?: return null
+                val values = extras?.let { BundleCompat.getParcelableArrayList(it, EXTRA_VALUES, Bundle::class.java) } ?: return null
+                // The face host is the main thread's; the face is asked off it, in the host's own time – the answer waits
+                // for the face to have taken the style, but not for ever (review)
+                val set = runBlocking {
+                    withTimeoutOrNull(STYLE_MS) {
+                        withContext(Dispatchers.Main) { app.faceHost.style(face)?.let { FaceStyles.apply(it, values) }?.let { app.faceHost.setStyle(face, it) } }?.await()
+                    }
+                }
+                if (set == true) Bundle() else null
+            }
+            METHOD_PREVIEW -> {
+                val face = installed(app, arg) as? FaceId.Live ?: return null
+                val values = extras?.let { BundleCompat.getParcelableArrayList(it, EXTRA_VALUES, Bundle::class.java) } ?: return null
+                val bitmap = runBlocking {
+                    withTimeoutOrNull(STYLE_MS) {
+                        withContext(Dispatchers.Main) { app.faceHost.style(face)?.let { FaceStyles.apply(it, values) }?.let { app.faceHost.renderStyled(face, it) } }
+                    }
+                } ?: return null
+                Bundle().apply { putString(PICTURE, pictures.preview(bitmap)) }
+            }
             else -> null
         }
     }
@@ -122,6 +167,11 @@ class FacesProvider : ContentProvider() {
         const val METHOD_SET = "set"
         const val METHOD_VISIBLE = "visible"
         const val METHOD_PICTURE = "picture"
+        const val METHOD_STYLE = "style"
+        const val METHOD_SET_STYLE = "set_style"
+        const val METHOD_PREVIEW = "preview"
+        const val EXTRA_SETTINGS = "settings"
+        const val EXTRA_VALUES = "values"
         const val EXTRA_FACES = "faces"
         const val ID = "id"
         const val NAME = "name"
@@ -139,6 +189,9 @@ class FacesProvider : ContentProvider() {
 
         /** How long a choice of the current face waits for the face host to take it. */
         private const val TAKEN_MS = 1000L
+
+        /** How long the running face has to take a style or to draw itself in one. */
+        private const val STYLE_MS = 4000L
         val URI: Uri = "content://$AUTHORITY/".toUri()
     }
 }
