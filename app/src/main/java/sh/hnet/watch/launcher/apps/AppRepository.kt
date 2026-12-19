@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import sh.hnet.watch.launcher.device.DeviceProfile
+import sh.hnet.watch.launcher.settings.optionsUri
 
 /** An app in the list (SPEC §3.5). */
 data class AppEntry(val component: ComponentName, val label: String, val user: UserHandle)
@@ -28,6 +29,13 @@ class AppRepository(private val context: Context, private val profile: DevicePro
     private val launcherApps = context.getSystemService(LauncherApps::class.java)
     private val _apps = MutableStateFlow<List<AppEntry>>(emptyList())
     val apps: StateFlow<List<AppEntry>> = _apps.asStateFlow()
+
+    /**
+     * Counts the readings of the list: an app updated in place – another icon under the same name – leaves the list
+     * equal, and what is made from the apps (their pictures for the phone) is made again by this.
+     */
+    @Volatile var reading = 0
+        private set
 
     private val callback = object : LauncherApps.Callback() {
         override fun onPackageAdded(packageName: String, user: UserHandle) = reload()
@@ -45,10 +53,13 @@ class AppRepository(private val context: Context, private val profile: DevicePro
     /** Sorts again in the new language (Ł after L in Polish). */
     fun reload() {
         val collator = Collator.getInstance(Locale.getDefault())
+        reading++
         _apps.value = launcherApps.getActivityList(null, Process.myUserHandle())
             .filter { it.applicationInfo.packageName != context.packageName && !profile.isHiddenApp(it.applicationInfo.packageName) }
             .map { AppEntry(it.componentName, it.label.toString(), it.user) }
             .sortedWith { a, b -> collator.compare(a.label, b.label) }
+        // The buttons' choices are these apps: the phone's list follows (the options' provider)
+        context.contentResolver.notifyChange(optionsUri, null)
     }
 
     fun icon(app: AppEntry): Drawable? = activityInfo(app)?.getIcon(context.resources.displayMetrics.densityDpi)

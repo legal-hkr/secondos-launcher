@@ -62,6 +62,8 @@ class LauncherSettings(private val context: Context, private val profile: Device
         context.dataStore.edit { prefs ->
             if (app == null) prefs.remove(buttonKey(position)) else prefs[buttonKey(position)] = app.flattenToString()
         }
+        // The bridge follows the change, from the watch or from the phone (as the options' own, LauncherOptions.set)
+        context.contentResolver.notifyChange(optionsUri, null)
     }
 
     suspend fun setCurrentFace(face: FaceId) {
