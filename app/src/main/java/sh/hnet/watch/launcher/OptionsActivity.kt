@@ -97,8 +97,11 @@ private fun OptionsNav(onFinish: () -> Unit) {
                         selected = buttons[route.position],
                         loadIcon = app.apps::icon,
                         onSelect = { entry ->
-                            app.scope.launch { app.settings.setButton(route.position, entry?.component) }
-                            back()
+                            // Only while this page is the one shown: a second tap as it leaves chose again and closed the options too (review)
+                            if (backStack.lastOrNull() == route) {
+                                app.scope.launch { app.settings.setButton(route.position, entry?.component) }
+                                back()
+                            }
                         },
                     )
                 }
