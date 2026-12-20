@@ -109,7 +109,7 @@ fun NotificationsPanel(
     onDismiss: (Collection<String>) -> Unit,
     /** Dismissing and clearing need the PIN on a locked watch (D35). */
     gate: UnlockGate,
-    /** The phone isn't connected: its notifications stay, under a line that says so (SPEC §3.7.7). */
+    /** The phone isn't connected: its notifications stay, each with the mark that says so (SPEC §3.7.7; owner, 20 Dec 2026). */
     phoneAway: Boolean,
     /** What is played, while its card is shown (watch link SPEC §4.3); null for none. */
     playing: PlaybackInfo?,
@@ -151,19 +151,6 @@ fun NotificationsPanel(
                         MediaCard(playing, playback, controlsEnabled = !(phoneAway && playing.fromPhone), Modifier.fillMaxWidth().transformedHeight(this, spec), SurfaceTransformation(spec), onOpenPlayback)
                     }
                 }
-                if (phoneAway && entries.any { it.newest.fromPhone }) {
-                    item {
-                        Button(
-                            // A line of the list, as Settings' phone battery row: it opens nothing
-                            onClick = {},
-                            modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
-                            transformation = SurfaceTransformation(spec),
-                            colors = ButtonDefaults.childButtonColors(),
-                            icon = { Icon(painterResource(R.drawable.ic_mobile_off), contentDescription = null) },
-                            label = { Text(stringResource(R.string.phone_not_connected), maxLines = 2) },
-                        )
-                    }
-                }
                 if (entries.isEmpty() && playing == null) {
                     item {
                         Text(stringResource(R.string.msg_no_notifications), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -193,10 +180,10 @@ fun NotificationsPanel(
                             },
                             onSwipePrimaryAction = dismiss,
                         ) {
-                            NotificationCard(entry, appIcon, Modifier.fillMaxWidth(), transformation = null) { onOpen(entry) }
+                            NotificationCard(entry, appIcon, Modifier.fillMaxWidth(), transformation = null, phoneAway) { onOpen(entry) }
                         }
                     } else {
-                        NotificationCard(entry, appIcon, Modifier.fillMaxWidth().transformedHeight(this, spec), SurfaceTransformation(spec)) { onOpen(entry) }
+                        NotificationCard(entry, appIcon, Modifier.fillMaxWidth().transformedHeight(this, spec), SurfaceTransformation(spec), phoneAway) { onOpen(entry) }
                     }
                 }
             }
@@ -227,6 +214,8 @@ fun NotificationCard(
     appIcon: (String) -> Drawable?,
     modifier: Modifier,
     transformation: SurfaceTransformation?,
+    /** The phone isn't connected: a notification from it says so by its mark. */
+    phoneAway: Boolean,
     onClick: () -> Unit,
 ) {
     val item = entry.newest
@@ -246,7 +235,7 @@ fun NotificationCard(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
                 )
-                if (item.fromPhone) PhoneMark()
+                if (item.fromPhone) PhoneMark(phoneAway)
             }
         },
         time = { Text(DateUtils.getRelativeTimeSpanString(item.time, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS, DateUtils.FORMAT_ABBREV_RELATIVE).toString()) },
@@ -279,6 +268,8 @@ fun NotificationScreen(
     onDismiss: () -> Unit,
     /** The actions can't run now: the phone isn't connected (SPEC §3.7.7), or one of them is waiting for the phone's answer. */
     actionsEnabled: Boolean = true,
+    /** The phone isn't connected: a notification from it says so by its mark. */
+    phoneAway: Boolean = false,
 ) {
     val state = rememberTransformingLazyColumnState()
     val spec = rememberTransformationSpec()
@@ -313,7 +304,7 @@ fun NotificationScreen(
                     ListHeader(modifier = Modifier.transformedHeight(this, spec), transformation = SurfaceTransformation(spec)) {
                         AppIcon(item, appIcon, Modifier.size(16.dp))
                         Text(" ${item.appName}", style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                        if (item.fromPhone) PhoneMark()
+                        if (item.fromPhone) PhoneMark(phoneAway)
                     }
                 }
                 item { Text(item.title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.transformedHeight(this, spec)) }
@@ -454,6 +445,8 @@ fun ReplyScreen(title: String, reply: ReplyInput, quickReplies: List<String>, en
 fun NotificationGroupScreen(
     items: List<NotificationItem>,
     appIcon: (String) -> Drawable?,
+    /** The phone isn't connected: a notification from it says so by its mark. */
+    phoneAway: Boolean,
     onOpen: (NotificationItem) -> Unit,
 ) {
     val state = rememberTransformingLazyColumnState()
@@ -462,7 +455,7 @@ fun NotificationGroupScreen(
         ScreenScaffold(scrollState = state, contentPadding = roundListPadding(), timeText = { TimeText() }) { padding ->
             TransformingLazyColumn(state = state, contentPadding = padding) {
                 items(items.sortedByDescending { it.time }, key = { it.key }) { item ->
-                    NotificationCard(NotificationEntry(item, 1, listOf(item.key)), appIcon, Modifier.fillMaxWidth().transformedHeight(this, spec), SurfaceTransformation(spec)) { onOpen(item) }
+                    NotificationCard(NotificationEntry(item, 1, listOf(item.key)), appIcon, Modifier.fillMaxWidth().transformedHeight(this, spec), SurfaceTransformation(spec), phoneAway) { onOpen(item) }
                 }
             }
         }
@@ -471,20 +464,29 @@ fun NotificationGroupScreen(
 
 /** A new notification peeking from the bottom over the face for 4 s (SPEC §3.7.6). */
 @Composable
-fun PeekCard(entry: NotificationEntry, appIcon: (String) -> Drawable?, onOpen: () -> Unit) {
+fun PeekCard(entry: NotificationEntry, appIcon: (String) -> Drawable?, phoneAway: Boolean, onOpen: () -> Unit) {
     NotificationCard(
         entry,
         appIcon,
         Modifier.width(PEEK_WIDTH).clip(RoundedCornerShape(24.dp)),
         transformation = null,
+        phoneAway = phoneAway,
         onClick = onOpen,
     )
 }
 
-/** The mark of a notification from the phone, after its app's name (SPEC §3.7.7). */
+/**
+ * The mark of a notification from the phone, after its app's name (SPEC §3.7.7). While the phone isn't connected
+ * ([away]) it is the phone struck through: each of the phone's notifications says so itself, in place of a line of
+ * its own above them (owner, 20 Dec 2026).
+ */
 @Composable
-private fun PhoneMark() {
-    Icon(painterResource(R.drawable.ic_mobile), contentDescription = stringResource(R.string.label_from_phone), modifier = Modifier.padding(start = 4.dp).size(12.dp))
+private fun PhoneMark(away: Boolean) {
+    Icon(
+        painterResource(if (away) R.drawable.ic_mobile_off else R.drawable.ic_mobile),
+        contentDescription = stringResource(if (away) R.string.phone_not_connected else R.string.label_from_phone),
+        modifier = Modifier.padding(start = 4.dp).size(12.dp),
+    )
 }
 
 /**

@@ -25,6 +25,11 @@ class PhoneConnection(private val context: Context, private val scope: Coroutine
     /** Null until the bridge has answered. */
     val connected: StateFlow<Boolean?> = _connected.asStateFlow()
 
+    private val _away = MutableStateFlow(false)
+
+    /** A phone is paired and isn't connected: the watch gets nothing from it now, and says so beside the time in quick settings (bridge LOGIKA-6, D104). */
+    val away: StateFlow<Boolean> = _away.asStateFlow()
+
     // One reader, the latest request winning: two reads can't finish out of order (review)
     private val reads = Channel<Unit>(Channel.CONFLATED)
 
@@ -43,12 +48,14 @@ class PhoneConnection(private val context: Context, private val scope: Coroutine
         }
         scope.launch(Dispatchers.IO) {
             for (read in reads) {
-                _connected.value = try {
-                    context.contentResolver.call(BridgeContract.AUTHORITY, BridgeContract.METHOD_STATE, null, null)?.getBoolean(BridgeContract.KEY_CONNECTED)
+                val state = try {
+                    context.contentResolver.call(BridgeContract.AUTHORITY, BridgeContract.METHOD_STATE, null, null)
                 } catch (e: Exception) {
                     // The bridge is restarting, or isn't there
                     null
                 }
+                _connected.value = state?.getBoolean(BridgeContract.KEY_CONNECTED)
+                _away.value = state != null && state.getBoolean(BridgeContract.KEY_PAIRED) && !state.getBoolean(BridgeContract.KEY_CONNECTED)
             }
         }
         reads.trySend(Unit)

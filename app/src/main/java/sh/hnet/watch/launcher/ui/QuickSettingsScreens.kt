@@ -66,6 +66,7 @@ import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.TimeText
 import androidx.wear.compose.material3.TimeTextDefaults
 import androidx.wear.compose.material3.curvedText
+import androidx.wear.compose.material3.timeTextCurvedText
 import androidx.wear.compose.material3.lazy.TransformationSpec
 import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
@@ -105,6 +106,8 @@ fun QuickSettingsPanel(
     status: WatchStatus,
     doNotDisturb: Boolean,
     quick: QuickSettings,
+    /** A phone is paired and not connected: its mark stands beside the time. */
+    phoneAway: Boolean,
     onDoNotDisturb: (Boolean) -> Unit,
     onOpen: (Route) -> Unit,
     onSettings: () -> Unit,
@@ -131,7 +134,17 @@ fun QuickSettingsPanel(
             .focusRequester(focus)
             .focusable(),
     ) {
-        TimeText()
+        val phoneAwayText = stringResource(R.string.phone_not_connected)
+        TimeText { time ->
+            timeTextCurvedText(time)
+            // Beside the time, where a watch says what it is connected to (owner, 20 Dec 2026): shown as it is now –
+            // the panel is opened to see how things stand
+            if (phoneAway) {
+                curvedComposable(modifier = CurvedModifier.padding(outer = 0.dp, inner = 0.dp, before = 4.dp, after = 0.dp)) {
+                    Icon(painterResource(R.drawable.ic_mobile_off), contentDescription = phoneAwayText, modifier = Modifier.size(12.dp), tint = iconColor)
+                }
+            }
+        }
         // The battery on its own arc at the bottom, in TimeText's style and edge padding: beside the time, the
         // level with its percent sign made the top arc too long for the gap between the corner buttons
         CurvedLayout(Modifier.fillMaxSize(), anchor = 90f, angularDirection = CurvedDirection.Angular.Reversed) {

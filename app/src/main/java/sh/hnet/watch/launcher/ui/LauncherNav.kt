@@ -105,6 +105,7 @@ fun LauncherNav(
     val quickState by app.quick.state.collectAsState()
     val items by app.notifications.items.collectAsState()
     val phoneConnected by app.phone.connected.collectAsState()
+    val phoneAway by app.phone.away.collectAsState()
     val unread by app.notifications.unread.collectAsState()
     val screenOn by app.wake.screenOn.collectAsState()
     val lock by app.lock.status.collectAsState()
@@ -321,7 +322,7 @@ fun LauncherNav(
                                 detectVerticalDragGestures { _, dy -> if (dy > 8f) peek = null }
                             },
                         ) {
-                            PeekCard(card, appIcon) {
+                            PeekCard(card, appIcon, phoneAway = phoneConnected == false) {
                                 peek = null
                                 openNotification(card)
                             }
@@ -359,6 +360,7 @@ fun LauncherNav(
                                     status = status,
                                     doNotDisturb = status.doNotDisturb,
                                     quick = app.quick,
+                                    phoneAway = phoneAway,
                                     onDoNotDisturb = app.notifications::setDoNotDisturb,
                                     onOpen = { route ->
                                         // The networks' and devices' lists need the PIN on a locked watch; brightness, the flashlight and the power menu don't (D35 B)
@@ -501,6 +503,7 @@ fun LauncherNav(
                                 },
                                 // The phone's actions need the phone (SPEC §3.7.7), one at a time
                                 actionsEnabled = !item.fromPhone || (phoneConnected != false && !phoneActionRunning),
+                                phoneAway = phoneConnected == false,
                                 onDismiss = {
                                     gate.run {
                                         app.notifications.commitDismiss(listOf(item.key))
@@ -552,7 +555,7 @@ fun LauncherNav(
                         if (group.isEmpty()) {
                             LaunchedEffect(Unit) { backStack.remove(route) }
                         } else {
-                            NotificationGroupScreen(group, appIcon) { backStack.add(Route.Notification(it.key)) }
+                            NotificationGroupScreen(group, appIcon, phoneAway = phoneConnected == false) { backStack.add(Route.Notification(it.key)) }
                         }
                     }
                 },

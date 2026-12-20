@@ -13,6 +13,7 @@ object BridgeContract {
     val STATE: Uri = "content://sh.hnet.watch.bridge.link/state".toUri()
     const val METHOD_STATE = "state"
     const val KEY_CONNECTED = "connected"
+    const val KEY_PAIRED = "paired"
 
     /** The phone's quick replies in order: a string array under [VALUE]. */
     const val METHOD_QUICK_REPLIES = "quick_replies"
