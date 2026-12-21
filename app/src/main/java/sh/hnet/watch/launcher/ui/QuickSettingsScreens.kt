@@ -74,7 +74,6 @@ import java.text.NumberFormat
 import kotlin.math.abs
 import sh.hnet.watch.launcher.R
 import sh.hnet.watch.launcher.quick.BRIGHTNESS_STEPS
-import sh.hnet.watch.launcher.quick.brightnessOffset
 import sh.hnet.watch.launcher.quick.DeviceKind
 import sh.hnet.watch.launcher.quick.PairedDevice
 import sh.hnet.watch.launcher.quick.QuickSettings
@@ -191,8 +190,9 @@ fun QuickSettingsPanel(
                 Toggle(false, R.drawable.ic_flashlight_on, R.drawable.ic_flashlight_off, R.string.content_description_flashlight) { onOpen(Route.Flashlight) }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(QS_GAP)) {
-                Action(R.drawable.ic_brightness_medium, R.string.content_description_brightness) { onOpen(Route.QuickBrightness) }
-                Action(R.drawable.ic_settings, R.string.content_description_settings, onSettings)
+                // Automatic brightness has no level to set (owner, 21 Dec 2026): the mode is Settings'
+                Action(R.drawable.ic_brightness_medium, R.string.content_description_brightness, enabled = !state.automaticBrightness) { onOpen(Route.QuickBrightness) }
+                Action(R.drawable.ic_settings, R.string.content_description_settings, onClick = onSettings)
                 Action(R.drawable.ic_power_settings_new, R.string.content_description_power) { onOpen(Route.PowerMenu) }
             }
         }
@@ -259,8 +259,8 @@ private fun Toggle(
 }
 
 @Composable
-private fun Action(@DrawableRes icon: Int, @StringRes description: Int, onClick: () -> Unit) {
-    FilledTonalIconButton(onClick = onClick, modifier = Modifier.size(QS_BUTTON)) {
+private fun Action(@DrawableRes icon: Int, @StringRes description: Int, enabled: Boolean = true, onClick: () -> Unit) {
+    FilledTonalIconButton(onClick = onClick, modifier = Modifier.size(QS_BUTTON), enabled = enabled) {
         Icon(painterResource(icon), contentDescription = stringResource(description))
     }
 }
@@ -380,11 +380,9 @@ private fun DeviceRow(device: PairedDevice, modifier: Modifier, transformation: 
     )
 }
 
-/** The brightness screen (SPEC §3.6.6): Wear's Stepper, 10 steps, the crown changes it; with automatic brightness the steps are its offset (Settings SPEC §9 #5). */
+/** The brightness screen (SPEC §3.6.6): Wear's Stepper, 10 steps, the crown changes it. The level of manual brightness: with automatic brightness the button that opens it is off. */
 @Composable
 fun BrightnessScreen(quick: QuickSettings) {
-    // The mode is Settings' (Display): read once per opening, as the step
-    val automatic = remember { quick.brightness.automatic }
     var step by remember { mutableIntStateOf(quick.brightness.step()) }
     val locale = LocalConfiguration.current.locales[0]
     // Wear M3's Stepper has no crown handling: the crown's rotation steps here, one step per notch's worth
@@ -425,7 +423,7 @@ fun BrightnessScreen(quick: QuickSettings) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(stringResource(R.string.title_brightness), style = MaterialTheme.typography.titleMedium)
                 Text(
-                    if (automatic) brightnessOffset(step) else NumberFormat.getPercentInstance(locale).format(step / BRIGHTNESS_STEPS.toDouble()),
+                    NumberFormat.getPercentInstance(locale).format(step / BRIGHTNESS_STEPS.toDouble()),
                     style = MaterialTheme.typography.numeralSmall,
                 )
             }

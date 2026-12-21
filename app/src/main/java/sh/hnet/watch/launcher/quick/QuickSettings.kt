@@ -52,6 +52,8 @@ data class QuickState(
     val batterySaver: Boolean = false,
     /** Battery saver can't be turned on while charging (the system turns it off on the charger). */
     val charging: Boolean = false,
+    /** Brightness is automatic (Settings' switch): there is no level to set then. */
+    val automaticBrightness: Boolean = false,
 )
 
 /** A Wi-Fi network in the Wi-Fi screen (SPEC §3.6.4). */
@@ -149,6 +151,10 @@ class QuickSettings(private val context: Context) {
         override fun onChange(selfChange: Boolean) = readAirplaneMode()
     }
 
+    private val brightnessObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) = readBrightnessMode()
+    }
+
     fun start() {
         val filter = IntentFilter().apply {
             addAction(WifiManager.WIFI_STATE_CHANGED_ACTION)
@@ -168,9 +174,11 @@ class QuickSettings(private val context: Context) {
         // gets; all of these actions are protected, only the system may send them
         ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
         context.contentResolver.registerContentObserver(Settings.Global.getUriFor(Settings.Global.AIRPLANE_MODE_ON), false, airplaneObserver)
+        context.contentResolver.registerContentObserver(Settings.System.getUriFor(Settings.System.SCREEN_BRIGHTNESS_MODE), false, brightnessObserver)
         readWifi(null)
         readBluetooth()
         readAirplaneMode()
+        readBrightnessMode()
         _state.update { it.copy(batterySaver = power.isPowerSaveMode, charging = isCharging()) }
     }
 
@@ -353,6 +361,11 @@ class QuickSettings(private val context: Context) {
     private fun readAirplaneMode() {
         val on = Settings.Global.getInt(context.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) != 0
         _state.update { it.copy(airplaneMode = on) }
+    }
+
+    private fun readBrightnessMode() {
+        val automatic = brightness.automatic
+        _state.update { it.copy(automaticBrightness = automatic) }
     }
 
     /** Airplane mode; Android's behavior: Wi-Fi and Bluetooth can come back on. */
