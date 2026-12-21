@@ -110,6 +110,8 @@ fun QuickSettingsPanel(
     onDoNotDisturb: (Boolean) -> Unit,
     onOpen: (Route) -> Unit,
     onSettings: () -> Unit,
+    /** The brightness button while brightness is automatic: Settings' page with the switch, there being no level to set. */
+    onBrightnessSettings: () -> Unit,
     /** Nothing is above the panel: it holds the focus for the crown (again after a screen opened from it). */
     onTop: Boolean,
 ) {
@@ -190,9 +192,12 @@ fun QuickSettingsPanel(
                 Toggle(false, R.drawable.ic_flashlight_on, R.drawable.ic_flashlight_off, R.string.content_description_flashlight) { onOpen(Route.Flashlight) }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(QS_GAP)) {
-                // Automatic brightness has no level to set (owner, 21 Dec 2026): the mode is Settings'
-                Action(R.drawable.ic_brightness_medium, R.string.content_description_brightness, enabled = !state.automaticBrightness) { onOpen(Route.QuickBrightness) }
-                Action(R.drawable.ic_settings, R.string.content_description_settings, onClick = onSettings)
+                // Automatic brightness has no level to set (owner, 21 Dec 2026): the button then leads to Settings'
+                // page "Jasność", where the mode is switched
+                Action(R.drawable.ic_brightness_medium, R.string.content_description_brightness) {
+                    if (state.automaticBrightness) onBrightnessSettings() else onOpen(Route.QuickBrightness)
+                }
+                Action(R.drawable.ic_settings, R.string.content_description_settings, onSettings)
                 Action(R.drawable.ic_power_settings_new, R.string.content_description_power) { onOpen(Route.PowerMenu) }
             }
         }
@@ -259,8 +264,8 @@ private fun Toggle(
 }
 
 @Composable
-private fun Action(@DrawableRes icon: Int, @StringRes description: Int, enabled: Boolean = true, onClick: () -> Unit) {
-    FilledTonalIconButton(onClick = onClick, modifier = Modifier.size(QS_BUTTON), enabled = enabled) {
+private fun Action(@DrawableRes icon: Int, @StringRes description: Int, onClick: () -> Unit) {
+    FilledTonalIconButton(onClick = onClick, modifier = Modifier.size(QS_BUTTON)) {
         Icon(painterResource(icon), contentDescription = stringResource(description))
     }
 }
@@ -380,7 +385,7 @@ private fun DeviceRow(device: PairedDevice, modifier: Modifier, transformation: 
     )
 }
 
-/** The brightness screen (SPEC §3.6.6): Wear's Stepper, 10 steps, the crown changes it. The level of manual brightness: with automatic brightness the button that opens it is off. */
+/** The brightness screen (SPEC §3.6.6): Wear's Stepper, 10 steps, the crown changes it. The level of manual brightness: with automatic brightness the button that opens it leads to Settings instead. */
 @Composable
 fun BrightnessScreen(quick: QuickSettings) {
     var step by remember { mutableIntStateOf(quick.brightness.step()) }

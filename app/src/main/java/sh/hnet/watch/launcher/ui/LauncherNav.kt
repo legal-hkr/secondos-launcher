@@ -372,6 +372,10 @@ fun LauncherNav(
                                         if (route == Route.QuickWifi || route == Route.QuickBluetooth) gate.run { backStack.add(route) } else backStack.add(route)
                                     },
                                     onSettings = { gate.run { if (!tryStart(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))) cantOpen = true } },
+                                    // Another app, so behind the PIN on a locked watch – as Settings itself; the stepper it stands in for isn't
+                                    onBrightnessSettings = {
+                                        gate.run { if (!tryStart(Intent(SETTINGS_BRIGHTNESS).setPackage(SETTINGS_PACKAGE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))) cantOpen = true }
+                                    },
                                     onTop = backStack.size == 1,
                                 )
                             }
@@ -579,5 +583,6 @@ private const val PLAYBACK_ENDED_MS = 3_000L
 /** Settings' entry for a network that needs a password (Settings SPEC §3.2.3): its action, package and extras; the launcher holds its permission. */
 private const val SETTINGS_PACKAGE = "sh.hnet.watch.settings"
 private const val SETTINGS_WIFI_CONNECT = "sh.hnet.watch.settings.action.WIFI_CONNECT"
+private const val SETTINGS_BRIGHTNESS = "sh.hnet.watch.settings.action.BRIGHTNESS"
 private const val SETTINGS_EXTRA_SSID = "sh.hnet.watch.settings.extra.SSID"
 private const val SETTINGS_EXTRA_SECURITY = "sh.hnet.watch.settings.extra.SECURITY"
