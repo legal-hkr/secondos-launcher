@@ -26,6 +26,9 @@ class ButtonReceiver : BroadcastReceiver() {
         val event = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_KEY_EVENT, KeyEvent::class.java) ?: return
         if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0) return
         val app = context.applicationContext as LauncherApplication
+        // A press on a sleeping watch wakes it and nothing more. With the screen off the system doesn't hand it on at
+        // all; with the screen always on it does, as to whatever shows on a lit screen (review)
+        if (app.wake.pressedAsleep(event.downTime)) return
         val position = app.profile.buttons[event.keyCode]
         Log.i(TAG, "Button ${KeyEvent.keyCodeToString(event.keyCode)} (${position ?: "not in the profile"})")
         val component = position?.let { app.buttons.value[it] } ?: return

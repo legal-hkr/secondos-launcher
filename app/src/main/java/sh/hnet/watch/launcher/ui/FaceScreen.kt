@@ -34,12 +34,16 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
@@ -78,6 +82,9 @@ private val PLAYBACK_TARGET_HEIGHT = 44.dp
 /** Battery level at or below which the low battery mark shows (SPEC §3.2.2). */
 private const val LOW_BATTERY = 15
 
+/** The width of the time's outline on the always-on screen. */
+private val AMBIENT_OUTLINE = 1.5.dp
+
 /**
  * The root: the face host (SPEC §3.2). A live face draws in the wallpaper layer under this transparent screen; the
  * own face and the failed state draw here. Long press opens the picker, a tap goes to the face.
@@ -93,6 +100,12 @@ fun FaceScreen(
     /** No screen above the face: a drag on it opens a panel. Not keyed on the panel itself, so the drag that
      *  opens one goes on following the finger (the panel appears above it mid-gesture). */
     dragEnabled: Boolean,
+    /**
+     * The watch is asleep with its screen always on (AmbientDisplay.active): the face alone, in its ambient look –
+     * the own face in its own ([ambientNow] is its minute), nothing of the launcher's over a face that draws itself.
+     */
+    ambient: Boolean,
+    ambientNow: LocalDateTime,
     /** Unread notifications: the dot (SPEC §3.2.2). */
     unread: Boolean,
     /** The watch is locked: the lock mark first (Settings SPEC §9 #8). */
@@ -169,20 +182,25 @@ fun FaceScreen(
                 )
             },
     ) {
-        when (state) {
-            is FaceState.Running -> Unit
-            is FaceState.Starting -> Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
-            FaceState.Own -> OwnFace(status)
-            is FaceState.Failed -> {
-                OwnFace(status)
-                if (state.noteVisible) FailedNote()
+        if (ambient) {
+            // A face that runs draws itself, as the wallpaper; without one the launcher's own is the face
+            if (state !is FaceState.Running) OwnFaceAmbient(ambientNow, status)
+        } else {
+            when (state) {
+                is FaceState.Running -> Unit
+                is FaceState.Starting -> Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
+                FaceState.Own -> OwnFace(status)
+                is FaceState.Failed -> {
+                    OwnFace(status)
+                    if (state.noteVisible) FailedNote()
+                }
             }
+            val band = if (state is FaceState.Running) marksBand else MarksBand.TOP
+            // On a locked watch a tap anywhere asks for the PIN: the mark is only a mark there
+            StatusMarks(status, locked, playing, band, onPlayback.takeIf { interactive && !locked })
+            if (unread) UnreadDot(if (band == MarksBand.TOP) MarksBand.BOTTOM else MarksBand.TOP)
+            ChargingRing(chargingRingVisible, status.batteryLevel)
         }
-        val band = if (state is FaceState.Running) marksBand else MarksBand.TOP
-        // On a locked watch a tap anywhere asks for the PIN: the mark is only a mark there
-        StatusMarks(status, locked, playing, band, onPlayback.takeIf { interactive && !locked })
-        if (unread) UnreadDot(if (band == MarksBand.TOP) MarksBand.BOTTOM else MarksBand.TOP)
-        ChargingRing(chargingRingVisible, status.batteryLevel)
     }
 }
 
@@ -207,11 +225,9 @@ fun OwnFace(status: WatchStatus, modifier: Modifier = Modifier) {
         onDispose { context.unregisterReceiver(receiver) }
     }
     val locale = LocalConfiguration.current.locales[0]
-    val date = remember(now.toLocalDate(), locale) {
-        now.format(DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, "EEEMMMd"), locale))
-    }
-    val hours = now.format(DateTimeFormatter.ofPattern(if (DateFormat.is24HourFormat(context)) "HH" else "h", locale))
-    val minutes = now.format(DateTimeFormatter.ofPattern("mm", locale))
+    val date = ownFaceDate(now, locale)
+    val hours = ownFaceHours(now, locale)
+    val minutes = ownFaceMinutes(now, locale)
     val colors = MaterialTheme.colorScheme
     Column(
         modifier.fillMaxSize().background(colors.background),
@@ -226,6 +242,45 @@ fun OwnFace(status: WatchStatus, modifier: Modifier = Modifier) {
                 append(minutes)
             },
             style = MaterialTheme.typography.numeralExtraLarge.copy(fontFeatureSettings = "tnum"),
+            color = colors.onBackground,
+        )
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Icon(painterResource(batteryIcon(status.batteryLevel)), contentDescription = null, modifier = Modifier.size(14.dp), tint = colors.onSurfaceVariant)
+            Text(percent(status.batteryLevel, locale), style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun ownFaceDate(now: LocalDateTime, locale: Locale): String = remember(now.toLocalDate(), locale) {
+    now.format(DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, "EEEMMMd"), locale))
+}
+
+@Composable
+private fun ownFaceHours(now: LocalDateTime, locale: Locale): String =
+    now.format(DateTimeFormatter.ofPattern(if (DateFormat.is24HourFormat(LocalContext.current)) "HH" else "h", locale))
+
+private fun ownFaceMinutes(now: LocalDateTime, locale: Locale): String = now.format(DateTimeFormatter.ofPattern("mm", locale))
+
+/**
+ * The launcher's own face on the always-on screen (SPEC §3.3: "outlines only, no primary"): the same three lines, the
+ * time as its outline – few lit pixels, and none lit for long in one place –, nothing in the accent color. [now] is
+ * the always-on screen's own minute (AmbientDisplay.now): nothing here follows the system's clock by itself.
+ */
+@Composable
+fun OwnFaceAmbient(now: LocalDateTime, status: WatchStatus, modifier: Modifier = Modifier) {
+    val locale = LocalConfiguration.current.locales[0]
+    val colors = MaterialTheme.colorScheme
+    val outline = with(LocalDensity.current) { Stroke(width = AMBIENT_OUTLINE.toPx(), join = StrokeJoin.Round) }
+    Column(
+        modifier.fillMaxSize().background(Color.Black),
+        verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(ownFaceDate(now, locale), style = MaterialTheme.typography.titleSmall, color = colors.onSurfaceVariant)
+        Text(
+            ownFaceHours(now, locale) + ":" + ownFaceMinutes(now, locale),
+            style = MaterialTheme.typography.numeralExtraLarge.copy(fontFeatureSettings = "tnum", drawStyle = outline),
             color = colors.onBackground,
         )
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {

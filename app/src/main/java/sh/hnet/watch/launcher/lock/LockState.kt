@@ -84,6 +84,12 @@ class LockState(private val context: Context) {
     /** A PIN is set. */
     val secure: Boolean get() = keyguard.isDeviceSecure
 
+    /**
+     * The watch locks when its screen goes off: a PIN is set and the watch isn't trusted (on the wrist). For what is
+     * decided as the watch goes to sleep, a moment before the lock comes (main thread).
+     */
+    val locksWithScreen: Boolean get() = secure && !trusted
+
     /** Reads the state again. */
     fun refresh() {
         _status.value = LockStatus(locked = keyguard.isKeyguardLocked && secure, notifications = readSettings())

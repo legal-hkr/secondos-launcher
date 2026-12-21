@@ -15,6 +15,7 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -23,6 +24,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.plus
+import sh.hnet.watch.launcher.ambient.AmbientDisplay
 import sh.hnet.watch.launcher.apps.AppRepository
 import sh.hnet.watch.launcher.device.ButtonPosition
 import sh.hnet.watch.launcher.device.DeviceProfile
@@ -31,6 +33,7 @@ import sh.hnet.watch.launcher.device.PowerActions
 import sh.hnet.watch.launcher.device.TouchToWake
 import sh.hnet.watch.launcher.device.WakeController
 import sh.hnet.watch.launcher.device.WakeTarget
+import sh.hnet.watch.launcher.device.Wrist
 import sh.hnet.watch.launcher.face.FaceHost
 import sh.hnet.watch.launcher.face.FacePictures
 import sh.hnet.watch.launcher.face.FacesProvider
@@ -44,6 +47,9 @@ import sh.hnet.watch.launcher.settings.LauncherSettings
 import sh.hnet.watch.launcher.status.StatusRepository
 import sh.hnet.watch.launcher.system.SettingKeys
 import sh.hnet.watch.launcher.system.disableSystemBars
+
+/** The platform's activity that holds a dream's window (DreamService), in the dream's own package. */
+private const val DREAM_ACTIVITY = "android.service.dreams.DreamActivity"
 
 /**
  * The launcher's process is persistent (LOGIKA §1): it starts with the system and lives as long as the watch runs,
@@ -81,6 +87,14 @@ class LauncherApplication : Application() {
     lateinit var touch: TouchToWake
         private set
 
+    /** Whether the watch is on a wrist. */
+    lateinit var wrist: Wrist
+        private set
+
+    /** The always-on screen: the face on a sleeping watch. */
+    lateinit var ambient: AmbientDisplay
+        private set
+
     /** The faces' pictures for the phone (FacesProvider); null until the watch is unlocked. */
     @Volatile var facePictures: FacePictures? = null
         private set
@@ -104,7 +118,9 @@ class LauncherApplication : Application() {
      */
     @Suppress("DEPRECATION")
     private fun topActivity(): ComponentName? = try {
-        getSystemService(ActivityManager::class.java).getRunningTasks(1).firstOrNull()?.topActivity
+        // Not the always-on screen's own window (ambient/AmbientDreamService): it lies over whatever was in front
+        // while the watch sleeps, and what was in front is what is asked for
+        getSystemService(ActivityManager::class.java).getRunningTasks(2).firstOrNull { it.topActivity?.className != DREAM_ACTIVITY }?.topActivity
     } catch (e: Exception) {
         null
     }
@@ -127,6 +143,26 @@ class LauncherApplication : Application() {
 
     /** The home activity is in front (resumed), to follow. */
     val homeFront: StateFlow<Boolean> = _homeFront.asStateFlow()
+
+    /**
+     * The home shows the face and nothing else: no screen and no panel over it (kept by the home activity; main
+     * thread). With [homeInFront]: the face is what is on the screen.
+     */
+    var faceAlone: Boolean
+        get() = _faceAlone.value
+        set(value) {
+            _faceAlone.value = value
+        }
+    private val _faceAlone = MutableStateFlow(false)
+
+    /**
+     * The face is what is on the screen now: the always-on screen then needs no window of its own over it – the face
+     * simply stays (ambient/AmbientDreamService).
+     */
+    val faceInFront: Boolean get() = homeInFront && faceAlone
+
+    /** [faceInFront], to follow: something may come in front of the face while the watch sleeps. */
+    val faceInFrontNow: Flow<Boolean> get() = combine(_homeFront, _faceAlone) { front, alone -> front && alone }
 
     /** The home activity is in front (resumed). */
     var homeInFront: Boolean
@@ -153,6 +189,8 @@ class LauncherApplication : Application() {
         playback = Playback(this)
         power = PowerActions(this)
         lock = LockState(this).also { it.start() }
+        wrist = Wrist(this).also { it.start() }
+        ambient = AmbientDisplay(this, scope, faceHost, wrist, lock, profile)
         // The process may start before the storage is unlocked (the black wallpaper is direct boot aware): the
         // launcher's settings live in credential-protected storage, so the face host starts once it's unlocked
         // Listening first, then checking: an unlock in between is not missed (start() runs once)
@@ -172,11 +210,9 @@ class LauncherApplication : Application() {
             // Waking after 30 s or more over another app: back to the face (SPEC §3.8); on a locked watch at once,
             // so the face, not the PIN pad over the app, shows the locked watch (LOGIKA-4 §5)
             wake.wakes.collect { target ->
-                // Only over the app the user left: an app that turned the screen on itself (an alarm, a call) or
-                // came up while it was off stays in front
-                val top = topActivity()
-                lock.refresh()
-                if ((target == WakeTarget.FACE || lock.status.value.locked) && top != homeActivity && top == topAtSleep) bringFace()
+                // The watch is awake: whatever the always-on screen left behind is over (its dream says so first)
+                ambient.woke()
+                faceIfShown(target)
             }
         }
         scope.launch {
@@ -191,6 +227,22 @@ class LauncherApplication : Application() {
         // the user left. A trusted watch doesn't lock with its screen: it wakes where it was (SPEC §3.8).
         lock.locking = { if (topActivity() == homeActivity && getSystemService(UserManager::class.java).isUserUnlocked) bringFace() }
     }
+
+    /** The face in front if that is what a waking with [target] shows. */
+    private fun faceIfShown(target: WakeTarget) {
+        // Only over the app the user left: an app that turned the screen on itself (an alarm, a call) or came up
+        // while it was off stays in front
+        val top = topActivity()
+        lock.refresh()
+        if ((target == WakeTarget.FACE || lock.status.value.locked) && top != homeActivity && top == topAtSleep) bringFace()
+    }
+
+    /**
+     * The watch wakes from its always-on screen, whose window still covers what was in front: the face comes up under
+     * it now, if this waking shows the face, before the system's broadcast says the screen is on – the app left at
+     * sleep isn't seen in between (review). The broadcast finds the face in front then, and does nothing more.
+     */
+    fun faceIfWakingShowsIt() = faceIfShown(wake.target())
 
     /**
      * The face in front, the launcher's screens above it closed ([HomeActivity.EXTRA_TO_FACE]). Not before the first run is over: until then Settings' first run is the home screen, and bringing the face would skip its steps (Settings LOGIKA-5a §3).

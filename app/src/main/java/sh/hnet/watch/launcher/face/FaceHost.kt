@@ -31,6 +31,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -149,6 +150,22 @@ class FaceHost(
     private var job: Job? = null
     private var lastCrashAt = 0L
 
+    /** The screen is always on and the watch asleep: the face is in its ambient look; also one connected only then. */
+    private var ambient = false
+
+    /**
+     * The calls that tell a face its mode and its minute, made apart from the main thread – each is a call into the
+     * face's process – and one after another, in the order they were asked for: "ambient", then "a frame" must not
+     * arrive the other way round (review).
+     */
+    private val toFace = Channel<() -> Unit>(Channel.UNLIMITED)
+
+    init {
+        scope.launch(Dispatchers.IO) {
+            for (call in toFace) quietly { call() }
+        }
+    }
+
     /** The connection to the current face; everything in it is closed together. */
     private class Connection(
         val face: FaceId.Live,
@@ -202,7 +219,12 @@ class FaceHost(
             is FaceId.Live -> {
                 _state.value = FaceState.Starting(face)
                 try {
-                    connection = connect(face)
+                    connection = connect(face).also { connected ->
+                        // The mode as it is now: it may have changed while the face was being connected, which can
+                        // take seconds – a watch that woke meanwhile would keep a face in its ambient look (review)
+                        val now = ambient
+                        toFace.trySend { connected.client.setWatchUiState(uiState(now)) }
+                    }
                     _failed.update { it - face }
                     _state.value = FaceState.Running(face)
                     Log.i(TAG, "Watch face hosted: ${face.component.flattenToShortString()}")
@@ -236,7 +258,7 @@ class FaceHost(
                         analogPreviewReferenceTimeMillis = 0,
                         digitalPreviewReferenceTimeMillis = 0,
                     ),
-                    watchUiState = WatchUiState(inAmbientMode = false, interruptionFilter = NotificationManager.INTERRUPTION_FILTER_ALL),
+                    watchUiState = uiState(ambient),
                     userStyle = style,
                     slotIdToComplicationData = null,
                     previewImageUpdateRequestedExecutor = context.mainExecutor,
@@ -344,6 +366,26 @@ class FaceHost(
         runCatching { setWallpaper(context, blankWallpaper(context)) }
             .onFailure { Log.e(TAG, "Blank wallpaper not set", it) }
     }
+
+    /**
+     * The face's ambient look – what it shows on the always-on screen of a sleeping watch (ambient/AmbientDisplay) –
+     * or its usual one again. A face made with androidx.wear.watchface takes the mode from its host, and in ambient
+     * mode stops drawing by itself: it draws when the host says the minute changed ([tick]).
+     */
+    fun setAmbient(on: Boolean) {
+        if (ambient == on) return
+        ambient = on
+        val client = connection?.client ?: return
+        toFace.trySend { client.setWatchUiState(uiState(on)) }
+    }
+
+    /** A minute began on the always-on screen: the face draws one frame of its ambient look. */
+    fun tick() {
+        val client = connection?.client ?: return
+        toFace.trySend { client.performAmbientTick() }
+    }
+
+    private fun uiState(ambient: Boolean) = WatchUiState(inAmbientMode = ambient, interruptionFilter = NotificationManager.INTERRUPTION_FILTER_ALL)
 
     /**
      * The current face drawn now, for the picker's entrance (SPEC §3.4, LOGIKA §5); null when it isn't running. A face

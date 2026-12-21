@@ -27,6 +27,10 @@
     <uses-permission
         android:name="android.permission.DEVICE_POWER"
         tools:ignore="ProtectedPermissions" />
+    <!-- The always-on screen: awake for the moment a minute's frame takes to reach the screen, and an alarm at the
+         minute (a permission of its own from Android 12 on) -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <!-- AOSP's status bar disabled (shade, icons, heads-up): the launcher is the watch's interface -->
     <uses-permission
         android:name="android.permission.STATUS_BAR"
@@ -200,6 +204,15 @@
                 <action android:name="android.intent.action.GLOBAL_BUTTON" />
             </intent-filter>
         </receiver>
+
+        <!-- The watch's doze component (config_dozeComponent in secondos-vendor's overlay): what the screen of a
+             sleeping watch shows, the face when the screen is always on. Only the system binds it. Not direct boot
+             aware: before the first unlock the system finds no doze component and the watch sleeps with its screen
+             off. -->
+        <service
+            android:name=".ambient.AmbientDreamService"
+            android:exported="true"
+            android:permission="android.permission.BIND_DREAM_SERVICE" />
 
         <!-- A black wallpaper: under the launcher's own face, set for a moment to make the system start a face's
              wallpaper engine again, and the system's default and fallback wallpaper (SecondOS overlay). Direct boot aware:

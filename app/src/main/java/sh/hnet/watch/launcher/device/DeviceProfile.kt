@@ -26,6 +26,12 @@ class DeviceProfile(
     val hiddenPackagePrefixes: List<String>,
     val buttons: Map<Int, ButtonPosition>,
     val wristTiltSensorType: Int?,
+    /**
+     * The always-on screen's brightness by the light (AmbientRule.brightness): the lux values at which it steps up,
+     * and each step's brightness, 1–255, one more than there are levels. Empty: one brightness in any light.
+     */
+    val ambientLevels: List<Int>,
+    val ambientBrightness: List<Int>,
 ) {
     /** All faces are visible unless the profile names its defaults. */
     val showsAllFacesByDefault get() = defaultFaces.isEmpty()
@@ -48,6 +54,8 @@ class DeviceProfile(
             hiddenPackagePrefixes = emptyList(),
             buttons = mapOf(KeyEvent.KEYCODE_STEM_1 to ButtonPosition.TOP, KeyEvent.KEYCODE_STEM_2 to ButtonPosition.BOTTOM),
             wristTiltSensorType = null,
+            ambientLevels = emptyList(),
+            ambientBrightness = emptyList(),
         )
 
         private fun parse(parser: XmlResourceParser): DeviceProfile {
@@ -56,6 +64,8 @@ class DeviceProfile(
             val hidden = mutableListOf<String>()
             val buttons = mutableMapOf<Int, ButtonPosition>()
             var wristTilt: Int? = null
+            var ambientLevels = emptyList<Int>()
+            var ambientBrightness = emptyList<Int>()
             while (parser.next() != XmlPullParser.END_DOCUMENT) {
                 if (parser.eventType != XmlPullParser.START_TAG) continue
                 when (parser.name) {
@@ -72,10 +82,16 @@ class DeviceProfile(
                         if (keyCode != KeyEvent.KEYCODE_UNKNOWN) buttons[keyCode] = position
                     }
                     "wristTilt" -> wristTilt = parser.attr("sensorType").toInt()
+                    "ambientBrightness" -> {
+                        ambientLevels = parser.attr("levels").numbers()
+                        ambientBrightness = parser.attr("values").numbers()
+                    }
                 }
             }
-            return DeviceProfile(faces, bands, hidden, buttons, wristTilt)
+            return DeviceProfile(faces, bands, hidden, buttons, wristTilt, ambientLevels, ambientBrightness)
         }
+
+        private fun String.numbers(): List<Int> = split(',').map { it.trim().toInt() }
 
         private fun XmlResourceParser.attr(name: String): String =
             requireNotNull(getAttributeValue(null, name)) { "Watch profile: <$name> missing in <${this.name}>" }

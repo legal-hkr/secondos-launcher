@@ -108,6 +108,8 @@ fun LauncherNav(
     val phoneAway by app.phone.away.collectAsState()
     val unread by app.notifications.unread.collectAsState()
     val screenOn by app.wake.screenOn.collectAsState()
+    val ambient by app.ambient.active.collectAsState()
+    val ambientNow by app.ambient.now.collectAsState()
     val lock by app.lock.status.collectAsState()
     var faces by remember { mutableStateOf(installedFaces(context)) }
     // With the face it is of: the face may change under an open picker (chosen from the phone)
@@ -133,7 +135,8 @@ fun LauncherNav(
     // New notifications peek over the face; with the screen off, a wrist raise within 10 s shows them (§3.7.6)
     LaunchedEffect(Unit) {
         app.notifications.peeks.collect { new ->
-            if (!app.wake.screenOn.value) {
+            // The always-on screen as a screen that is off: it begins a moment before the system says the screen went off
+            if (!app.wake.screenOn.value || app.ambient.active.value) {
                 pendingPeek = new.item to new.at
             } else if (app.homeInFront && backStack.size == 1 && panels.panel == null) {
                 // As the watch is now (the face's state may be a frame behind); hidden on a locked watch: no peek
@@ -204,7 +207,7 @@ fun LauncherNav(
     val optionValues by app.optionValues.collectAsState()
     val homeFront by app.homeFront.collectAsState()
     val autoShowBlocked = lock.locked || backStack.any { it is Route.PowerMenu || it is Route.Reply || it is Route.Flashlight || it is Route.Picker || it is Route.AllFaces }
-    val autoShowNow = app.playbackTakesFace(startedAt, dismissedStart, optionValues, playingShown != null) && screenOn && homeFront && !autoShowBlocked
+    val autoShowNow = app.playbackTakesFace(startedAt, dismissedStart, optionValues, playingShown != null) && screenOn && !ambient && homeFront && !autoShowBlocked
     LaunchedEffect(autoShowNow, Route.Playback in backStack) {
         if (autoShowNow && Route.Playback !in backStack) backStack.add(Route.Playback)
     }
@@ -256,7 +259,7 @@ fun LauncherNav(
                 .fillMaxSize()
                 // The crown over the face and its panels (PanelState.onRotary); screens above the face scroll by themselves
                 .onPreRotaryScrollEvent { event ->
-                    backStack.size == 1 && panels.onRotary(event.verticalScrollPixels, rotaryHeight, scope, spatial) {
+                    backStack.size == 1 && !ambient && panels.onRotary(event.verticalScrollPixels, rotaryHeight, scope, spatial) {
                         haptics.performHapticFeedback(HapticFeedbackType.Confirm)
                     }
                 },
@@ -266,8 +269,10 @@ fun LauncherNav(
             // The face lies under the navigation, not in it: Wear's SwipeToDismissBox paints its foreground screen's
             // background (black), which would hide the face drawn in the wallpaper layer
             FaceScreen(
-                interactive = backStack.size == 1 && panels.panel == null,
-                dragEnabled = backStack.size == 1,
+                interactive = backStack.size == 1 && panels.panel == null && !ambient,
+                dragEnabled = backStack.size == 1 && !ambient,
+                ambient = ambient,
+                ambientNow = ambientNow,
                 state = faceState,
                 status = status,
                 marksBand = app.profile.marksBand(faceState.face),
@@ -306,7 +311,7 @@ fun LauncherNav(
             var lastPeek by remember { mutableStateOf<NotificationEntry?>(null) }
             peek?.let { lastPeek = it }
             AnimatedVisibility(
-                visible = peek != null && backStack.size == 1 && panels.panel == null,
+                visible = peek != null && backStack.size == 1 && panels.panel == null && !ambient,
                 enter = if (reducedMotion) EnterTransition.None else slideInVertically { it },
                 exit = if (reducedMotion) ExitTransition.None else slideOutVertically { it },
                 modifier = Modifier.align(Alignment.BottomCenter),

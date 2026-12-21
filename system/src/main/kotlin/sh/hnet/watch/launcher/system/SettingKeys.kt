@@ -16,6 +16,13 @@ object SettingKeys {
     /** Silent notifications (importance below default) on a locked watch (`Secure`, 0/1; SystemUI's default 1). */
     const val LOCK_SCREEN_SHOW_SILENT_NOTIFICATIONS = Settings.Secure.LOCK_SCREEN_SHOW_SILENT_NOTIFICATIONS
 
+    /**
+     * The always-on screen (`Secure`, 0/1): Android's own setting for it, written by Settings' "Zawsze włączony
+     * ekran". Read here with the default 0: Android's availability flag for it (`config_dozeAlwaysOnDisplayAvailable`)
+     * stays off on SecondOS – it is what turns on SystemUI's always-on display for phones.
+     */
+    const val ALWAYS_ON = Settings.Secure.DOZE_ALWAYS_ON
+
     /** The first run is over (`Secure`, 0/1): Settings' first run is the home screen until then (Settings LOGIKA-5a). */
     const val USER_SETUP_COMPLETE = Settings.Secure.USER_SETUP_COMPLETE
 }

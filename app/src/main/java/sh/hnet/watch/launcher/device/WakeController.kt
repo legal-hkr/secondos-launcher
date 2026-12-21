@@ -37,6 +37,10 @@ class WakeController(private val context: Context, private val profile: DevicePr
     private val sensors = context.getSystemService(SensorManager::class.java)
     private var screenOffAt = 0L
 
+    /** When the screen was last said to be on (uptime, ms); 0: on since the launcher started. */
+    @Volatile
+    private var screenOnAt = 0L
+
     private val _screenOn = MutableStateFlow(power.isInteractive)
     val screenOn: StateFlow<Boolean> = _screenOn.asStateFlow()
 
@@ -67,9 +71,9 @@ class WakeController(private val context: Context, private val profile: DevicePr
                     _screenOn.value = false
                 }
                 Intent.ACTION_SCREEN_ON -> {
+                    screenOnAt = SystemClock.uptimeMillis()
                     _screenOn.value = true
-                    val asleep = SystemClock.elapsedRealtime() - screenOffAt
-                    _wakes.tryEmit(if (screenOffAt == 0L || asleep >= BACK_TO_FACE_AFTER_MS) WakeTarget.FACE else WakeTarget.WHERE_IT_WAS)
+                    _wakes.tryEmit(target())
                 }
                 Intent.ACTION_POWER_CONNECTED -> {
                     if (!power.isInteractive) Wake.byCharger(power)
@@ -78,6 +82,21 @@ class WakeController(private val context: Context, private val profile: DevicePr
             }
         }
     }
+
+    /**
+     * Whether a key that went down at [downTime] (uptime, ms) was pressed on a sleeping watch – the press that wakes
+     * it: the screen isn't said to be on yet, or was said so only after the key went down. The second half matters:
+     * the press and the news of the waking reach the launcher in either order (review).
+     */
+    fun pressedAsleep(downTime: Long): Boolean = !_screenOn.value || downTime <= screenOnAt
+
+    /**
+     * What a waking now shows (SPEC §3.8): after a sleep of thirty seconds or more the face, sooner the screen that
+     * was in front. Also for whoever knows of the waking before the system's broadcast says it (the always-on
+     * screen's dream).
+     */
+    fun target(): WakeTarget =
+        if (screenOffAt == 0L || SystemClock.elapsedRealtime() - screenOffAt >= BACK_TO_FACE_AFTER_MS) WakeTarget.FACE else WakeTarget.WHERE_IT_WAS
 
     fun start() {
         val filter = IntentFilter().apply {

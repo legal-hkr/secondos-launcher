@@ -75,6 +75,10 @@ class HomeActivity : ComponentActivity() {
             snapshotFlow { Route.PowerMenu in backStack }.collect { open -> if (onlyPowerMenu && !open) finish() }
         }
         lifecycleScope.launch {
+            // For the always-on screen: whether the face is all there is to see here
+            snapshotFlow { backStack.size == 1 && backStack.last() == Route.Face && panels.panel == null && !welcome }.collect { app.faceAlone = it }
+        }
+        lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.CREATED) {
                 // After a sleep the watch wakes on the face – or on the playback screen that stands in its place: kept
                 // where it was, not put away and brought back (owner's test: it grew over the face at every wake)
@@ -123,6 +127,11 @@ class HomeActivity : ComponentActivity() {
     override fun onPause() {
         super.onPause()
         app.homeInFront = false
+    }
+
+    override fun onDestroy() {
+        app.faceAlone = false
+        super.onDestroy()
     }
 
     /**
