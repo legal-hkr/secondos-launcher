@@ -1,8 +1,10 @@
 package sh.hnet.watch.launcher
 
+import android.app.ActivityManager
 import android.content.Intent
 import android.os.Bundle
 import android.provider.Settings
+import android.util.Log
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.addCallback
@@ -34,6 +36,9 @@ class HomeActivity : ComponentActivity() {
     // Opened for the power menu while the first run isn't over (Settings' first run is the home screen then): nothing but the menu, and gone with it
     private var onlyPowerMenu = false
 
+    // Up only for a notification opened from its preview over another app ([EXTRA_NOTIFICATION]): that app's task, in front again once the notification is done with
+    private var overTask by mutableStateOf<Int?>(null)
+
     // The greeting after the first run is up ([EXTRA_WELCOME])
     private var welcome by mutableStateOf(false)
     private val app get() = application as LauncherApplication
@@ -50,6 +55,8 @@ class HomeActivity : ComponentActivity() {
                     backStack = backStack,
                     panels = panels,
                     gate = gate,
+                    overApp = overTask != null,
+                    onBackToApp = ::backToApp,
                 )
                 if (welcome) Greeting { welcome = false }
             }
@@ -94,6 +101,7 @@ class HomeActivity : ComponentActivity() {
         when {
             intent.action in POWER_MENU_ACTIONS -> openPowerMenu()
             intent.getBooleanExtra(EXTRA_TO_FACE, false) -> toFace()
+            intent.hasExtra(EXTRA_NOTIFICATION) -> openOverApp(intent)
             greet(intent) -> toFace()
             // A button with an app on a locked watch: only the PIN, then the face (owner, 17 Dec 2026)
             intent.getBooleanExtra(EXTRA_UNLOCK, false) -> {
@@ -105,6 +113,8 @@ class HomeActivity : ComponentActivity() {
                 // to front from behind another app, as Launcher3 tells it): on the face the app list, elsewhere
                 // the face. From another app: the face.
                 val alreadyHere = hasWindowFocus() && (intent.flags and Intent.FLAG_ACTIVITY_BROUGHT_TO_FRONT) == 0
+                // The crown leads to the launcher, whatever it was up for (review: a pop-up may still have been waited for)
+                overTask = null
                 // Left by the user with the crown: the playback screen doesn't show by itself again before the next start
                 if (alreadyHere && backStack.lastOrNull() == Route.Playback) app.playback.dismissStart()
                 if (alreadyHere && backStack.size == 1 && panels.panel == null) openApps() else toFace()
@@ -160,7 +170,32 @@ class HomeActivity : ComponentActivity() {
         return true
     }
 
+    private fun openOverApp(intent: Intent) {
+        toFace()
+        val key = intent.getStringExtra(EXTRA_NOTIFICATION) ?: return
+        gate.run {
+            backStack.add(Route.Notification(key))
+            overTask = intent.getIntExtra(EXTRA_OVER_TASK, -1).takeIf { it != -1 }
+        }
+    }
+
+    /**
+     * The app the notification was previewed over in front again: its task brought there, not the home put behind –
+     * that would be behind every app, and Back in this one would lead to another instead of the face (review). Gone
+     * meanwhile: the face stays.
+     */
+    private fun backToApp() {
+        val task = overTask ?: return
+        overTask = null
+        try {
+            getSystemService(ActivityManager::class.java).moveTaskToFront(task, 0)
+        } catch (e: RuntimeException) {
+            Log.w("Launcher", "App not brought back", e)
+        }
+    }
+
     private fun toFace(keepPlayback: Boolean = false) {
+        overTask = null
         panels.dismiss()
         backStack.retainAll { it == Route.Face || keepPlayback && it == Route.Playback }
     }
@@ -182,6 +217,12 @@ class HomeActivity : ComponentActivity() {
 
         /** Show the face (waking after 30 s, SPEC §3.8). */
         const val EXTRA_TO_FACE = "sh.hnet.watch.launcher.extra.TO_FACE"
+
+        /** Show the notification with this key, previewed over another app ([sh.hnet.watch.launcher.notifications.Peeks]). */
+        const val EXTRA_NOTIFICATION = "sh.hnet.watch.launcher.extra.NOTIFICATION"
+
+        /** With [EXTRA_NOTIFICATION]: the task of the app it was previewed over. */
+        const val EXTRA_OVER_TASK = "sh.hnet.watch.launcher.extra.OVER_TASK"
 
         private const val KEY_GREETED = "greeted"
 

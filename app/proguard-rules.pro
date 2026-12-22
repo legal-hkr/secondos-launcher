@@ -4,6 +4,8 @@
 # classes that the public android.jar R8 sees doesn't have. They exist on the watch. An implementation of a
 # system-only interface is kept by name (Settings' WifiActionListener lesson): R8 doesn't know the interface and would
 # take its methods for unused.
+-dontwarn android.app.ActivityTaskManager
+-dontwarn android.app.IActivityTaskManager
 -dontwarn android.net.wifi.WifiManager$ActionListener
 -dontwarn android.app.trust.TrustManager
 -dontwarn android.app.trust.TrustManager$TrustListener

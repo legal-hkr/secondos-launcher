@@ -12,13 +12,8 @@ import android.view.WindowManager
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.core.graphics.drawable.toDrawable
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.setViewTreeLifecycleOwner
-import androidx.savedstate.SavedStateRegistry
-import androidx.savedstate.SavedStateRegistryController
-import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
@@ -28,6 +23,7 @@ import sh.hnet.watch.launcher.face.FaceState
 import sh.hnet.watch.launcher.system.DozingDream
 import sh.hnet.watch.launcher.ui.LauncherTheme
 import sh.hnet.watch.launcher.ui.OwnFaceAmbient
+import sh.hnet.watch.launcher.ui.WindowOwner
 
 private const val TAG = "AmbientDream"
 
@@ -237,25 +233,4 @@ class AmbientDreamService : DozingDream(), AmbientDisplay.Screen {
     override fun dispatchTrackballEvent(event: MotionEvent): Boolean = true
 
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean = true
-
-    /**
-     * What Compose asks of the window it draws in: a lifecycle and a saved state registry, which an activity of
-     * androidx would be. The dream's window belongs to the platform's own dream activity, so the dream stands in for
-     * the time its window is up.
-     */
-    private class WindowOwner : SavedStateRegistryOwner {
-        private val registry = LifecycleRegistry(this)
-        private val saved = SavedStateRegistryController.create(this)
-        override val lifecycle: Lifecycle get() = registry
-        override val savedStateRegistry: SavedStateRegistry get() = saved.savedStateRegistry
-
-        fun start() {
-            saved.performRestore(null)
-            registry.currentState = Lifecycle.State.RESUMED
-        }
-
-        fun stop() {
-            if (registry.currentState != Lifecycle.State.INITIALIZED) registry.currentState = Lifecycle.State.DESTROYED
-        }
-    }
 }

@@ -123,7 +123,7 @@ class Notifications(private val context: Context) {
     val unread: StateFlow<Set<String>> = _unread.asStateFlow()
 
     private val _peeks = MutableSharedFlow<Peek>(extraBufferCapacity = 4)
-    /** New notifications that may peek over the face (LOGIKA §17). */
+    /** New notifications that may be previewed ([Peeks] decides when and where; LOGIKA §17, §34). */
     val peeks: SharedFlow<Peek> = _peeks.asSharedFlow()
 
     /** A new notification that may peek, and when it came (a wrist raise within 10 s shows it). */

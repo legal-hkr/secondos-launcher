@@ -75,6 +75,14 @@
     <uses-permission
         android:name="android.permission.START_ACTIVITIES_FROM_BACKGROUND"
         tools:ignore="ProtectedPermissions" />
+    <!-- A new notification's preview over another app (LOGIKA §34): a window above apps, and – the second – as the
+         system's own; without it Android posts a notification of its own, "displaying over other apps", each time -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission
+        android:name="android.permission.INTERNAL_SYSTEM_WINDOW"
+        tools:ignore="ProtectedPermissions" />
+    <!-- Back from a notification opened there: that app in front again -->
+    <uses-permission android:name="android.permission.REORDER_TASKS" />
     <!-- "Dotknięcie ekranu" off (LOGIKA §24, D59): the touchscreen off as an input device while the screen is off, as Wear OS does -->
     <uses-permission
         android:name="android.permission.DISABLE_INPUT_DEVICE"

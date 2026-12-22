@@ -1,5 +1,6 @@
 package sh.hnet.watch.launcher.system
 
+import android.app.ActivityTaskManager
 import android.app.StatusBarManager
 import android.app.WallpaperManager
 import android.bluetooth.BluetoothAdapter
@@ -11,6 +12,7 @@ import android.net.ConnectivityManager
 import android.net.wifi.WifiConfiguration
 import android.net.wifi.WifiManager
 import android.os.PowerManager
+import android.os.RemoteException
 import android.os.SystemClock
 import android.util.Log
 import android.view.InputDevice
@@ -65,6 +67,17 @@ fun disableSystemBars(context: Context): Boolean = attempt("StatusBarManager.dis
         StatusBarManager.DISABLE_EXPAND or StatusBarManager.DISABLE_NOTIFICATION_ICONS or StatusBarManager.DISABLE_SYSTEM_INFO or StatusBarManager.DISABLE_CLOCK,
     )
     manager.disable2(StatusBarManager.DISABLE2_QUICK_SETTINGS or StatusBarManager.DISABLE2_SYSTEM_ICONS or StatusBarManager.DISABLE2_NOTIFICATION_SHADE)
+}
+
+/**
+ * The activity in front asks not to be interrupted (`android:immersive`, `Activity.setImmersive`): Android's own mark
+ * for it, which Wear OS honors too (`IActivityTaskManager.isTopActivityImmersive`, hidden; no permission).
+ */
+fun topActivityImmersive(): Boolean = try {
+    ActivityTaskManager.getService().isTopActivityImmersive
+} catch (e: RemoteException) {
+    Log.e(TAG, "isTopActivityImmersive failed", e)
+    false
 }
 
 /** Wi-Fi as quick settings use it (system API, `NETWORK_SETTINGS`): the saved networks and joining one. */

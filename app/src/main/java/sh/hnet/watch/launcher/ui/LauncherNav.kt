@@ -11,11 +11,6 @@ import android.graphics.Bitmap
 import android.os.SystemClock
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -86,9 +81,11 @@ sealed interface Route {
 /** How long the charging ring shows (SPEC §3.2.4). */
 private const val CHARGING_RING_MS = 3000L
 
-/** How long a peek shows, and how long after it came a wrist raise still shows it (SPEC §3.7.6). */
-private const val PEEK_MS = 4000L
-private const val PEEK_AFTER_WAKE_MS = 10_000L
+/**
+ * A screen nothing may cover, not even for a notification's four seconds (owner, 22 Dec 2026, D156): what is being
+ * written, the flashlight, the power menu. Another app says the same with Android's own mark, `android:immersive`.
+ */
+private val Route.uncovered: Boolean get() = this is Route.Reply || this == Route.Flashlight || this == Route.PowerMenu
 
 @Composable
 fun LauncherNav(
@@ -96,6 +93,9 @@ fun LauncherNav(
     panels: PanelState,
     /** What a locked watch does only after the PIN (D35). */
     gate: UnlockGate,
+    /** The launcher is up only for a notification opened from its preview over another app; [onBackToApp] brings that app back, once the notification is done with. */
+    overApp: Boolean,
+    onBackToApp: () -> Unit,
 ) {
     val context = LocalContext.current
     val app = context.applicationContext as LauncherApplication
@@ -118,8 +118,7 @@ fun LauncherNav(
     var currentImage by remember { mutableStateOf<Pair<FaceId, Bitmap>?>(null) }
     var chargingRing by remember { mutableStateOf(false) }
     var openingPicker by remember { mutableStateOf(false) }
-    var peek by remember { mutableStateOf<NotificationEntry?>(null) }
-    var pendingPeek by remember { mutableStateOf<Pair<NotificationItem, Long>?>(null) }
+    val peek by app.peeks.current.collectAsState()
     /** A notification as the watch shows it now: on a locked watch per D36 B, null when hidden. */
     fun shown(item: NotificationItem, status: LockStatus = lock): NotificationItem? =
         if (status.locked) item.forLockedWatch(status.notifications) else item
@@ -132,35 +131,6 @@ fun LauncherNav(
             chargingRing = true
             delay(CHARGING_RING_MS)
             chargingRing = false
-        }
-    }
-    // New notifications peek over the face; with the screen off, a wrist raise within 10 s shows them (§3.7.6)
-    LaunchedEffect(Unit) {
-        app.notifications.peeks.collect { new ->
-            // The always-on screen as a screen that is off: it begins a moment before the system says the screen went off
-            if (!app.wake.screenOn.value || app.ambient.active.value) {
-                pendingPeek = new.item to new.at
-            } else if (app.homeInFront && backStack.size == 1 && panels.panel == null) {
-                // As the watch is now (the face's state may be a frame behind); hidden on a locked watch: no peek
-                shown(new.item, app.lock.status.value)?.let { peek = NotificationEntry(it, 1, listOf(it.key)) }
-            }
-        }
-    }
-    LaunchedEffect(Unit) {
-        app.wake.wakes.collect {
-            val waiting = pendingPeek
-            pendingPeek = null
-            if (waiting != null && SystemClock.elapsedRealtime() - waiting.second < PEEK_AFTER_WAKE_MS) {
-                // The watch may have locked while the screen was off: shown as it is now
-                app.lock.refresh()
-                shown(waiting.first, app.lock.status.value)?.let { peek = NotificationEntry(it, 1, listOf(it.key)) }
-            }
-        }
-    }
-    LaunchedEffect(peek) {
-        if (peek != null) {
-            delay(PEEK_MS)
-            peek = null
         }
     }
     // The dot goes when the list is open, not when a drag only started to open it (SPEC §3.7.8)
@@ -208,7 +178,7 @@ fun LauncherNav(
     val dismissedStart by app.playback.dismissedStart.collectAsState()
     val optionValues by app.optionValues.collectAsState()
     val homeFront by app.homeFront.collectAsState()
-    val autoShowBlocked = lock.locked || backStack.any { it is Route.PowerMenu || it is Route.Reply || it is Route.Flashlight || it is Route.Picker || it is Route.AllFaces }
+    val autoShowBlocked = lock.locked || overApp || backStack.any { it is Route.PowerMenu || it is Route.Reply || it is Route.Flashlight || it is Route.Picker || it is Route.AllFaces }
     val autoShowNow = app.playbackTakesFace(startedAt, dismissedStart, optionValues, playingShown != null) && screenOn && !ambient && homeFront && !autoShowBlocked
     LaunchedEffect(autoShowNow, Route.Playback in backStack) {
         if (autoShowNow && Route.Playback !in backStack) backStack.add(Route.Playback)
@@ -226,6 +196,8 @@ fun LauncherNav(
     fun runAction(item: NotificationItem, action: NotificationAction, text: String?) {
         fun leave() = backStack.removeAll { it is Route.Notification && it.key == item.key || it is Route.Reply && it.key == item.key }
         if (!item.fromPhone) {
+            // First the app it was opened over, then the action: what it may open comes over that app, not under it (review)
+            onBackToApp()
             app.notifications.run(action, text)
             leave()
             return
@@ -333,36 +305,6 @@ fun LauncherNav(
                 onDrag = { dy -> panels.dragBy(dy, height) },
                 onDragEnd = { panels.settle(scope, spatial) },
             )
-
-            // A peek over the face, from the bottom; a swipe down on the card puts it away (SPEC §3.7.6). The last
-            // one shown stays composed while it slides away; on battery saver it appears and goes without motion.
-            var lastPeek by remember { mutableStateOf<NotificationEntry?>(null) }
-            peek?.let { lastPeek = it }
-            AnimatedVisibility(
-                visible = peek != null && backStack.size == 1 && panels.panel == null && !ambient,
-                enter = if (reducedMotion) EnterTransition.None else slideInVertically { it },
-                exit = if (reducedMotion) ExitTransition.None else slideOutVertically { it },
-                modifier = Modifier.align(Alignment.BottomCenter),
-            ) {
-                lastPeek?.let { first ->
-                    // As the notification is now: its avatar comes a moment after it, and a watch locked meanwhile
-                    // shows what a locked watch shows (review). Gone already: as it was, while the card slides away
-                    val now = items.firstOrNull { it.key == first.newest.key }
-                    val card = if (now == null) first else shown(now)?.let { NotificationEntry(it, 1, listOf(it.key)) }
-                    if (card != null) {
-                        Box(
-                            Modifier.pointerInput(card.newest.key) {
-                                detectVerticalDragGestures { _, dy -> if (dy > 8f) peek = null }
-                            },
-                        ) {
-                            PeekCard(card, appIcon, phoneAway = phoneConnected == false) {
-                                peek = null
-                                openNotification(card)
-                            }
-                        }
-                    }
-                }
-            }
 
             // Quick settings from the top, notifications from the bottom, following the finger (LOGIKA §12)
             val panel = panels.panel
@@ -526,6 +468,8 @@ fun LauncherNav(
                                 // goes off); gated still, as everything acting on a notification (D35)
                                 onOpen = { intent ->
                                     gate.run {
+                                        // As an action: first the app under it
+                                        onBackToApp()
                                         app.notifications.send(intent)
                                         // Opened: an auto-cancel notification goes, as SystemUI does on a tap
                                         if (item.autoCancel) app.notifications.commitDismiss(listOf(item.key))
@@ -597,6 +541,32 @@ fun LauncherNav(
                     }
                 },
             )
+            // A new notification over the launcher's screens – over another app it has a window of its own (Peeks) –,
+            // unless this screen isn't to be covered, or shows that notification already
+            val top = backStack.last()
+            val peekFits = !top.uncovered && !(backStack.size == 1 && panels.panel == Panel.NOTIFICATIONS) && peek.let { new ->
+                new == null || !(top is Route.Notification && top.key == new.key) && !(top is Route.NotificationGroup && top.groupKey == new.groupKey)
+            }
+            LaunchedEffect(peek, peekFits, homeFront) { if (homeFront && !peekFits) app.peeks.away() }
+            Peek(
+                // Hidden on a locked watch: no preview
+                item = peek?.takeIf { homeFront && peekFits && !ambient && shown(it) != null },
+                // Gone from the list already: as it was, while the card slides away – that too as a locked watch shows it
+                asNow = { new -> shown(items.firstOrNull { it.key == new.key } ?: new) },
+                appIcon = appIcon,
+                phoneAway = phoneConnected == false,
+                reducedMotion = reducedMotion,
+                onAway = app.peeks::away,
+                onOpen = { new ->
+                    app.peeks.away()
+                    openNotification(NotificationEntry(new, 1, listOf(new.key)))
+                },
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+            // Opened from its preview over an app, the notification is done with: that app again, once a pop-up about it has said its word
+            // – on a watch that is awake and still here: a notification taken off the list while it slept leaves this for the waking (review)
+            val backToApp = overApp && homeFront && screenOn && !ambient && backStack.size == 1 && !phoneActionRunning && phoneActionResult == null && !cantOpen
+            LaunchedEffect(backToApp) { if (backToApp) onBackToApp() }
             CantOpenPopup(cantOpen) { cantOpen = false }
             DoneOnPhonePopup(phoneActionResult == BridgeContract.ACTION_DONE) { phoneActionResult = null }
             OpenOnPhonePopup(phoneActionResult == BridgeContract.ACTION_OPEN_ON_PHONE) { phoneActionResult = null }

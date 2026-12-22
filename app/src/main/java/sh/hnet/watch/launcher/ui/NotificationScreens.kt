@@ -2,6 +2,14 @@ package sh.hnet.watch.launcher.ui
 
 import android.net.Uri
 import android.app.PendingIntent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import sh.hnet.watch.launcher.notifications.ReplyInput
 import sh.hnet.watch.launcher.media.Playback
 import sh.hnet.watch.launcher.media.PlaybackInfo
@@ -462,9 +470,53 @@ fun NotificationGroupScreen(
     }
 }
 
-/** A new notification peeking from the bottom over the face for 4 s (SPEC §3.7.6). */
+/**
+ * The preview of a new notification ([item]; null: none), from the bottom edge (SPEC §3.7.6): a tap opens it, a swipe
+ * down puts it away. The last one shown stays while it slides away; on battery saver ([reducedMotion]) it comes and
+ * goes without motion.
+ *
+ * @param asNow The notification as it is now: its avatar comes a moment after it, and a watch locked meanwhile shows
+ *   what a locked watch shows (review); null: nothing of it is shown
+ * @param onGone Nothing of the preview is on the screen any more
+ */
 @Composable
-fun PeekCard(entry: NotificationEntry, appIcon: (String) -> Drawable?, phoneAway: Boolean, onOpen: () -> Unit) {
+fun Peek(
+    item: NotificationItem?,
+    asNow: (NotificationItem) -> NotificationItem?,
+    appIcon: (String) -> Drawable?,
+    phoneAway: Boolean,
+    reducedMotion: Boolean,
+    onAway: () -> Unit,
+    onOpen: (NotificationItem) -> Unit,
+    modifier: Modifier = Modifier,
+    onGone: () -> Unit = {},
+) {
+    var last by remember { mutableStateOf<NotificationItem?>(null) }
+    item?.let { last = it }
+    // From out of sight also where the preview is all there is, in a window that comes up with it
+    val showing = remember { MutableTransitionState(false) }
+    showing.targetState = item != null
+    val gone = showing.isIdle && !showing.currentState
+    LaunchedEffect(gone) { if (gone) onGone() }
+    AnimatedVisibility(
+        visibleState = showing,
+        enter = if (reducedMotion) EnterTransition.None else slideInVertically { it },
+        exit = if (reducedMotion) ExitTransition.None else slideOutVertically { it },
+        modifier = modifier,
+    ) {
+        val card = last?.let(asNow) ?: return@AnimatedVisibility
+        Box(
+            Modifier.pointerInput(card.key) {
+                detectVerticalDragGestures { _, dy -> if (dy > 8f) onAway() }
+            },
+        ) {
+            PeekCard(NotificationEntry(card, 1, listOf(card.key)), appIcon, phoneAway) { onOpen(card) }
+        }
+    }
+}
+
+@Composable
+private fun PeekCard(entry: NotificationEntry, appIcon: (String) -> Drawable?, phoneAway: Boolean, onOpen: () -> Unit) {
     NotificationCard(
         entry,
         appIcon,

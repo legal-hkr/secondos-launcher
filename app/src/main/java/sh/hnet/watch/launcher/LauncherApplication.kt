@@ -41,6 +41,7 @@ import sh.hnet.watch.launcher.face.FacesProvider
 import sh.hnet.watch.launcher.lock.LockState
 import sh.hnet.watch.launcher.media.Playback
 import sh.hnet.watch.launcher.notifications.Notifications
+import sh.hnet.watch.launcher.notifications.Peeks
 import sh.hnet.watch.launcher.quick.QuickSettings
 import sh.hnet.watch.launcher.settings.LauncherOption
 import sh.hnet.watch.launcher.settings.LauncherOptions
@@ -86,6 +87,10 @@ class LauncherApplication : Application() {
         private set
     lateinit var notifications: Notifications
         private set
+
+    /** The preview of a new notification, over whatever is in front. */
+    lateinit var peeks: Peeks
+        private set
     lateinit var power: PowerActions
         private set
     lateinit var lock: LockState
@@ -122,18 +127,21 @@ class LauncherApplication : Application() {
     /** The activity in front when the screen went off. */
     private var topAtSleep: ComponentName? = null
 
-    /**
-     * The activity in front (getRunningTasks: deprecated for apps, a system app sees every task). An activity, not a
-     * package: the options page is the launcher's but runs over Settings, and counts as another app (review).
-     */
+    /** The task in front (getRunningTasks: deprecated for apps, a system app sees every task). */
     @Suppress("DEPRECATION")
-    private fun topActivity(): ComponentName? = try {
+    fun topTask(): ActivityManager.RunningTaskInfo? = try {
         // Not the always-on screen's own window (ambient/AmbientDreamService): it lies over whatever was in front
         // while the watch sleeps, and what was in front is what is asked for
-        getSystemService(ActivityManager::class.java).getRunningTasks(2).firstOrNull { it.topActivity?.className != DREAM_ACTIVITY }?.topActivity
+        getSystemService(ActivityManager::class.java).getRunningTasks(2).firstOrNull { it.topActivity?.className != DREAM_ACTIVITY }
     } catch (e: Exception) {
         null
     }
+
+    /**
+     * The activity in front. An activity, not a package: the options page is the launcher's but runs over Settings,
+     * and counts as another app (review).
+     */
+    private fun topActivity(): ComponentName? = topTask()?.topActivity
 
     private val homeActivity by lazy { ComponentName(this, HomeActivity::class.java) }
 
@@ -201,6 +209,7 @@ class LauncherApplication : Application() {
         lock = LockState(this).also { it.start() }
         wrist = Wrist(this).also { it.start() }
         ambient = AmbientDisplay(this, scope, faceHost, wrist, lock, profile)
+        peeks = Peeks(this).also { it.start() }
         // The process may start before the storage is unlocked (the black wallpaper is direct boot aware): the
         // launcher's settings live in credential-protected storage, so the face host starts once it's unlocked
         // Listening first, then checking: an unlock in between is not missed (start() runs once)
