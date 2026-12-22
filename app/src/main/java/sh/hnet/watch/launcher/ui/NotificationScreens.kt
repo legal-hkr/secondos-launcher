@@ -96,6 +96,9 @@ import sh.hnet.watch.launcher.notifications.NotificationItem
 /** Width of the peek card on the round screen (SPEC §3.7.6: it rises from the bottom edge). */
 private val PEEK_WIDTH = 180.dp
 
+/** How far down the finger takes the peek card to put it away. */
+private val PEEK_AWAY = 8.dp
+
 // Edge buttons carry text only: with an icon, Polish labels ("Wyczyść") don't fit the small edge button
 // (owner, 15 Dec 2026)
 
@@ -507,7 +510,12 @@ fun Peek(
         val card = last?.let(asNow) ?: return@AnimatedVisibility
         Box(
             Modifier.pointerInput(card.key) {
-                detectVerticalDragGestures { _, dy -> if (dy > 8f) onAway() }
+                // The whole way the finger went, however slowly
+                var way = 0f
+                detectVerticalDragGestures(onDragStart = { way = 0f }) { _, dy ->
+                    way += dy
+                    if (way > PEEK_AWAY.toPx()) onAway()
+                }
             },
         ) {
             PeekCard(NotificationEntry(card, 1, listOf(card.key)), appIcon, phoneAway) { onOpen(card) }
