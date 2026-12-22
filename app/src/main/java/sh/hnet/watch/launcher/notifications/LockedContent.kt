@@ -71,6 +71,7 @@ fun NotificationItem.forLockedWatch(settings: LockscreenSettings): NotificationI
         hasPicture = false,
         avatar = null,
         messages = emptyList(),
+        chronometer = null,
         redacted = true,
     )
 }

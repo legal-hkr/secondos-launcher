@@ -78,9 +78,14 @@ data class NotificationItem(
     val avatar: PhoneIcon? = null,
     /** A conversation's messages, oldest first (`MessagingStyle`), for its own screen; empty for anything else. */
     val messages: List<NotificationMessage> = emptyList(),
+    /** The time the notification counts, in place of when it came; null for most. */
+    val chronometer: Chronometer? = null,
     /** Shown as a locked watch shows a private notification: the public version or "New notification" ([forLockedWatch]). */
     val redacted: Boolean = false,
 )
+
+/** A time that runs (`Notification.Builder.setUsesChronometer`): since [base] (ms since 1970), or [down] to it. */
+data class Chronometer(val base: Long, val down: Boolean)
 
 /**
  * One message of a conversation. [sender]: who wrote it, the user included; null where the notification's title
@@ -375,6 +380,7 @@ class Notifications(private val context: Context) {
             icon = if (phoneApp != null) extras.getString(EXTRA_ICON_HASH)?.let { hash -> n.smallIcon?.let { PhoneIcon(hash, it) } } else null,
             messages = conversation,
             avatar = n.getLargeIcon()?.let { PhoneIcon(extras.getString(EXTRA_AVATAR_HASH)?.takeIf { phoneApp != null } ?: "${sbn.key}@${sbn.postTime}", it) },
+            chronometer = if (extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER) && n.`when` > 0) Chronometer(n.`when`, extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN)) else null,
             lockscreen = LockscreenFacts(
                 visibility = n.visibility,
                 visibilityOverride = ranking?.let { LockscreenVisibility.override(it) } ?: LockscreenVisibility.NO_OVERRIDE,

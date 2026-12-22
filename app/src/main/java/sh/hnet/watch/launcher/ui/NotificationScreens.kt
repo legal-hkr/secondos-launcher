@@ -20,6 +20,9 @@ import android.graphics.Bitmap
 import android.graphics.drawable.Drawable
 import android.text.format.DateUtils
 import androidx.compose.ui.text.style.TextAlign
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.wear.compose.material3.IconButtonDefaults
 import androidx.wear.compose.material3.AlertDialogDefaults
 import androidx.wear.compose.material3.AlertDialog
@@ -87,9 +90,11 @@ import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import sh.hnet.watch.launcher.R
 import sh.hnet.watch.launcher.lock.UnlockGate
+import sh.hnet.watch.launcher.notifications.Chronometer
 import sh.hnet.watch.launcher.notifications.NotificationEntry
 import sh.hnet.watch.launcher.notifications.NotificationItem
 
@@ -249,13 +254,34 @@ fun NotificationCard(
                 if (item.fromPhone) PhoneMark(phoneAway)
             }
         },
-        time = { Text(DateUtils.getRelativeTimeSpanString(item.time, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS, DateUtils.FORMAT_ABBREV_RELATIVE).toString()) },
+        time = { Text(item.chronometer?.let { chronometerTime(it) } ?: DateUtils.getRelativeTimeSpanString(item.time, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS, DateUtils.FORMAT_ABBREV_RELATIVE).toString()) },
         // A private notification on a locked watch without a public version: only that something came (D36 B)
         title = { Text(if (item.redacted && item.title.isEmpty()) stringResource(R.string.label_new_notification) else item.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
     ) {
         if (item.text.isNotEmpty()) Text(item.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
+
+/** The time a notification counts, as Android writes it ("24:10"), told anew every second while it is on screen. */
+@Composable
+private fun chronometerTime(chronometer: Chronometer): String {
+    val lifecycle = LocalLifecycleOwner.current
+    val passed by produceState(chronometer.at(System.currentTimeMillis()), chronometer, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                val now = System.currentTimeMillis()
+                value = chronometer.at(now)
+                delay(SECOND_MS - (now - chronometer.base).mod(SECOND_MS))
+            }
+        }
+    }
+    return DateUtils.formatElapsedTime(passed / SECOND_MS)
+}
+
+/** What it says at [now], ms; never less than nothing. */
+private fun Chronometer.at(now: Long): Long = (if (down) base - now else now - base).coerceAtLeast(0)
+
+private const val SECOND_MS = 1_000L
 
 /** When a message was sent, as the watch's language and clock write it: the time, with the date for another day than today. */
 @Composable
@@ -319,6 +345,7 @@ fun NotificationScreen(
                     }
                 }
                 item { Text(item.title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.transformedHeight(this, spec)) }
+                item.chronometer?.let { item { Text(chronometerTime(it), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.transformedHeight(this, spec)) } }
                 // A conversation: its messages one after another, each with who wrote it and its picture in its place
                 // (bridge LOGIKA-4 D78); a tap on one runs the content intent too
                 if (item.messages.isNotEmpty()) {
