@@ -116,6 +116,8 @@ fun FaceScreen(
     onLongPress: () -> Unit,
     /** A tap on a watch that needs the PIN: it asks for the PIN instead of reaching the face (owner, 17 Dec 2026). */
     onLockedTap: () -> Unit,
+    /** A tap at a point of the face: true when it was on a slot the host gives data to and the host has answered it; the face doesn't get it then. */
+    onSlotTap: (x: Int, y: Int) -> Boolean,
     /** A vertical drag starts on the face: down opens quick settings, up notifications (SPEC §3.1). */
     onDragStart: (down: Boolean) -> Unit,
     onDrag: (dy: Float) -> Unit,
@@ -129,6 +131,7 @@ fun FaceScreen(
     val currentDragStart by rememberUpdatedState(onDragStart)
     val currentDrag by rememberUpdatedState(onDrag)
     val currentDragEnd by rememberUpdatedState(onDragEnd)
+    val currentSlotTap by rememberUpdatedState(onSlotTap)
     val wallpaperManager = WallpaperManager.getInstance(LocalContext.current)
     Box(
         Modifier
@@ -174,6 +177,7 @@ fun FaceScreen(
                             onLockedTap()
                             return@detectTapGestures
                         }
+                        if (currentSlotTap(position.x.toInt(), position.y.toInt())) return@detectTapGestures
                         // Faces react to taps through the wallpaper commands (androidx's engine handles COMMAND_TAP)
                         view.windowToken?.let { token ->
                             wallpaperManager.sendWallpaperCommand(token, WallpaperManager.COMMAND_TAP, position.x.toInt(), position.y.toInt(), 0, null)

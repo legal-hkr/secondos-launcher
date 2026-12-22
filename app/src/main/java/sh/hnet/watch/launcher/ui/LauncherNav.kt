@@ -54,6 +54,7 @@ import sh.hnet.watch.launcher.LauncherApplication
 import sh.hnet.watch.launcher.R
 import sh.hnet.watch.launcher.face.FaceId
 import sh.hnet.watch.launcher.face.FaceState
+import sh.hnet.watch.launcher.face.SlotSource
 import sh.hnet.watch.launcher.face.installedFaces
 import sh.hnet.watch.launcher.lock.LockStatus
 import sh.hnet.watch.launcher.lock.UnlockGate
@@ -283,6 +284,18 @@ fun LauncherNav(
                 onPlayback = { if (Route.Playback !in backStack) backStack.add(Route.Playback) },
                 // Only the PIN, then the face as it was (owner, 17 Dec 2026)
                 onLockedTap = { gate.afterUnlock { } },
+                onSlotTap = { x, y ->
+                    when (app.faceHost.slotAt(x, y)) {
+                        null -> false
+                        // The battery: its page in Settings, by Android's own action for it
+                        is SlotSource.Battery -> {
+                            gate.run { if (!tryStart(Intent(Intent.ACTION_POWER_USAGE_SUMMARY).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))) cantOpen = true }
+                            true
+                        }
+                        // The day of the week leads nowhere: the watch has no calendar
+                        is SlotSource.DayOfWeek -> true
+                    }
+                },
                 onLongPress = {
                     // The picker and the editor need the PIN on a locked watch (D35)
                     if (!openingPicker) gate.run {

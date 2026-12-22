@@ -213,8 +213,18 @@ class LauncherApplication : Application() {
                 // The watch is awake: whatever the always-on screen left behind is over (its dream says so first)
                 ambient.woke()
                 faceIfShown(target)
+                // What the face's slots show is as of now
+                faceHost.fillSlots()
             }
         }
+        // The face's slots: filled when the face is ready and whenever its settings change, the battery's as it goes
+        scope.launch { faceHost.look.collect { faceHost.fillSlots() } }
+        scope.launch { status.status.map { it.batteryLevel }.distinctUntilChanged().collect { faceHost.setBatteryLevel(it) } }
+        // A slot's text that follows the time carries the time zone it was made in (review)
+        val zone = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) = faceHost.fillSlots()
+        }
+        ContextCompat.registerReceiver(this, zone, IntentFilter(Intent.ACTION_TIMEZONE_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED)
         scope.launch {
             wake.screenOn.collect { on ->
                 if (on) return@collect
@@ -263,8 +273,9 @@ class LauncherApplication : Application() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        // The language may have changed: the A–Z order follows it
+        // The language may have changed: the A–Z order follows it, and the words in the face's slots
         apps.reload()
+        faceHost.fillSlots()
     }
 
     /**

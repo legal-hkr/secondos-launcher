@@ -180,7 +180,10 @@ class FaceHost(
     private var connection: Connection? = null
 
     /** The client being hosted, set before its disconnect listener is added (which may call back at once). */
-    private var liveClient: InteractiveWatchFaceClient? = null
+    @Volatile private var liveClient: InteractiveWatchFaceClient? = null
+
+    /** The data in the running face's slots, and where those slots are. */
+    private val slots = FaceSlots(context)
 
     /** Hosts the face chosen last (or the profile's default) once, at the launcher's start. */
     fun start() {
@@ -385,6 +388,37 @@ class FaceHost(
         toFace.trySend { client.performAmbientTick() }
     }
 
+    /**
+     * The running face's slots get their data anew (LOGIKA §31): when the face is ready or its settings change
+     * ([look]) – they decide which slots it has –, and when the watch wakes. Read and given apart from the main
+     * thread, in the order of the other calls to the face.
+     */
+    fun fillSlots() {
+        val client = liveClient ?: return
+        toFace.trySend {
+            if (liveClient !== client) return@trySend
+            slots.fill(client)
+            // The face went while it was asked: what was just remembered of its slots is nobody's (review – taps on
+            // the next face would have been taken for them)
+            if (liveClient !== client) slots.clear()
+        }
+    }
+
+    /** The battery's level, for the slots that show it: they follow it, also on the always-on screen of a sleeping watch. */
+    fun setBatteryLevel(level: Int) {
+        if (slots.level == level) return
+        slots.level = level
+        val client = liveClient ?: return
+        toFace.trySend { if (liveClient === client) slots.battery(client) }
+    }
+
+    /**
+     * What the host shows in the face's slot at a point of the screen, null where it shows nothing: a tap there is
+     * the host's to answer, not the face's (owner's D134 – the faces open their maker's apps by name, which SecondOS
+     * doesn't have).
+     */
+    fun slotAt(x: Int, y: Int): SlotSource? = slots.at(x, y)
+
     private fun uiState(ambient: Boolean) = WatchUiState(inAmbientMode = ambient, interruptionFilter = NotificationManager.INTERRUPTION_FILTER_ALL)
 
     /**
@@ -400,7 +434,7 @@ class FaceHost(
      * is given for a picture as a time in UTC (androidx WatchFaceImpl.renderWatchFaceToBitmap; review), so that is
      * how the moment is made. Null when the face isn't running or doesn't draw in time.
      */
-    suspend fun renderPreview(): Bitmap? = render(LocalDate.now().atTime(10, 8, 32).toInstant(ZoneOffset.UTC))
+    suspend fun renderPreview(): Bitmap? = render(LocalDate.now().atTime(10, 8, 32).toInstant(ZoneOffset.UTC), sample = true)
 
     /**
      * The running face's style as the host keeps it – what its editor or the phone set last, the face's own defaults
@@ -469,15 +503,19 @@ class FaceHost(
     /** The running face as a picture of it with [style] in place of its own, nothing applied: how an option would look. */
     suspend fun renderStyled(face: FaceId.Live, style: UserStyle): Bitmap? {
         if (connection?.face != face || editing) return null
-        return render(LocalDate.now().atTime(10, 8, 32).toInstant(ZoneOffset.UTC), style)
+        return render(LocalDate.now().atTime(10, 8, 32).toInstant(ZoneOffset.UTC), style, sample = true)
     }
 
-    private suspend fun render(instant: Instant, style: UserStyle? = null): Bitmap? {
+    /**
+     * [sample]: a picture that isn't of this moment – its slots show sample data (a full battery), not what they hold
+     * now; otherwise the face as it is.
+     */
+    private suspend fun render(instant: Instant, style: UserStyle? = null, sample: Boolean = false): Bitmap? {
         val client = connection?.client ?: return null
         // A blocking binder call: it runs apart, and a face that hangs only costs the picker its entrance image
         val rendering = scope.async(Dispatchers.IO) {
             try {
-                client.renderWatchFaceToBitmap(RenderParameters.DEFAULT_INTERACTIVE, instant, style, null)
+                client.renderWatchFaceToBitmap(RenderParameters.DEFAULT_INTERACTIVE, instant, style, if (sample) slots.sample(client.complicationSlotsState) else null)
             } catch (e: Exception) {
                 Log.w(TAG, "Watch face not rendered", e)
                 null
@@ -507,6 +545,7 @@ class FaceHost(
     /** Closes the current connection; each call may fail on a dead face process (DeadObjectException). */
     private fun close() {
         liveClient = null
+        slots.clear()
         editing = false
         _schema.value = null
         val current = connection ?: return
