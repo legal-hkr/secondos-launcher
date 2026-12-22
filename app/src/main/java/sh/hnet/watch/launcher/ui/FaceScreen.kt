@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.CircleShape
@@ -75,9 +76,14 @@ import sh.hnet.watch.launcher.device.MarksBand
 import sh.hnet.watch.launcher.face.FaceState
 import sh.hnet.watch.launcher.status.WatchStatus
 
-/** The playback mark's touch target (watch link SPEC §4.4). */
-private val PLAYBACK_TARGET_WIDTH = 48.dp
-private val PLAYBACK_TARGET_HEIGHT = 44.dp
+/** The touch target of a mark that is a button (watch link SPEC §4.4). */
+private val TARGET_WIDTH = 48.dp
+private val TARGET_HEIGHT = 44.dp
+private val MARK = 13.dp
+private val MARK_SPACE = 5.dp
+
+/** How far aside a mark's target lies when the other button stands next to it: they meet in the middle between the two. */
+private val TARGET_ASIDE = (TARGET_WIDTH - MARK - MARK_SPACE) / 2
 
 /** Battery level at or below which the low battery mark shows (SPEC §3.2.2). */
 private const val LOW_BATTERY = 15
@@ -113,6 +119,8 @@ fun FaceScreen(
     /** Something is playing: the playback mark, which opens the playback screen (watch link SPEC §4.4). */
     playing: Boolean,
     onPlayback: () -> Unit,
+    /** Opens the workout under way: its mark; null while there is none. */
+    onWorkout: (() -> Unit)?,
     onLongPress: () -> Unit,
     /** A tap on a watch that needs the PIN: it asks for the PIN instead of reaching the face (owner, 17 Dec 2026). */
     onLockedTap: () -> Unit,
@@ -201,7 +209,8 @@ fun FaceScreen(
             }
             val band = if (state is FaceState.Running) marksBand else MarksBand.TOP
             // On a locked watch a tap anywhere asks for the PIN: the mark is only a mark there
-            StatusMarks(status, locked, playing, band, onPlayback.takeIf { interactive && !locked })
+            val open = interactive && !locked
+            StatusMarks(status, locked, onWorkout != null, playing, band, onWorkout.takeIf { open }, onPlayback.takeIf { open })
             if (unread) UnreadDot(if (band == MarksBand.TOP) MarksBand.BOTTOM else MarksBand.TOP)
             ChargingRing(chargingRingVisible, status.batteryLevel)
         }
@@ -317,15 +326,16 @@ private fun FailedNote() {
 
 /**
  * At most three marks by priority, in one row in the top or bottom band (SPEC §3.2.2); a locked watch's first. The
- * playback mark is a button too ([onPlayback]; watch link SPEC §4.4): its touch target, larger than the mark, lies
- * over the face and takes the tap before it.
+ * marks of a workout under way ([onWorkout]) and of playback ([onPlayback]; watch link SPEC §4.4) are buttons too:
+ * their touch targets, larger than the marks, lie over the face and take the tap before it.
  */
 @Composable
-private fun StatusMarks(status: WatchStatus, locked: Boolean, playing: Boolean, band: MarksBand, onPlayback: (() -> Unit)?) {
+private fun StatusMarks(status: WatchStatus, locked: Boolean, workout: Boolean, playing: Boolean, band: MarksBand, onWorkout: (() -> Unit)?, onPlayback: (() -> Unit)?) {
     val marks = buildList {
         if (locked) add(Mark.Locked)
         if (status.charging) add(Mark.Charging)
         if (!status.charging && status.batteryLevel <= LOW_BATTERY) add(Mark.Low)
+        if (workout) add(Mark.Workout)
         if (playing) add(Mark.Playback)
         if (status.airplaneMode) add(Mark.Airplane)
         if (status.doNotDisturb) add(Mark.DoNotDisturb)
@@ -337,7 +347,7 @@ private fun StatusMarks(status: WatchStatus, locked: Boolean, playing: Boolean, 
     Box(Modifier.fillMaxSize().padding(vertical = 12.dp)) {
         Row(
             Modifier.align(if (band == MarksBand.TOP) Alignment.TopCenter else Alignment.BottomCenter),
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            horizontalArrangement = Arrangement.spacedBy(MARK_SPACE),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             marks.forEach { mark ->
@@ -345,21 +355,33 @@ private fun StatusMarks(status: WatchStatus, locked: Boolean, playing: Boolean, 
                     Mark.Charging -> stringResource(R.string.content_description_charging, percent(status.batteryLevel, locale))
                     else -> stringResource(mark.description)
                 }
-                if (mark == Mark.Playback && onPlayback != null) {
+                val onClick = when (mark) {
+                    Mark.Workout -> onWorkout
+                    Mark.Playback -> onPlayback
+                    else -> null
+                }
+                if (onClick != null) {
+                    // Two buttons side by side: each target reaches away from the other, up to the middle between the marks
+                    val aside = when {
+                        Mark.Workout !in marks || Mark.Playback !in marks -> 0.dp
+                        mark == Mark.Workout -> -TARGET_ASIDE
+                        else -> TARGET_ASIDE
+                    }
                     // The mark keeps its place in the row; the target around it is laid out past the row's bounds
-                    Box(Modifier.size(13.dp).wrapContentSize(unbounded = true)) {
+                    Box(Modifier.size(MARK).wrapContentSize(unbounded = true)) {
                         Box(
                             Modifier
-                                .size(PLAYBACK_TARGET_WIDTH, PLAYBACK_TARGET_HEIGHT)
-                                .clickable(interactionSource = null, indication = null, role = Role.Button, onClick = onPlayback)
+                                .offset(x = aside)
+                                .size(TARGET_WIDTH, TARGET_HEIGHT)
+                                .clickable(interactionSource = null, indication = null, role = Role.Button, onClick = onClick)
                                 .semantics { contentDescription = description },
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(painterResource(mark.icon), contentDescription = null, modifier = Modifier.size(13.dp), tint = color)
+                            Icon(painterResource(mark.icon), contentDescription = null, modifier = Modifier.offset(x = -aside).size(MARK), tint = color)
                         }
                     }
                 } else {
-                    Icon(painterResource(mark.icon), contentDescription = description, modifier = Modifier.size(13.dp), tint = color)
+                    Icon(painterResource(mark.icon), contentDescription = description, modifier = Modifier.size(MARK), tint = color)
                 }
                 if (mark == Mark.Charging) {
                     Text(percent(status.batteryLevel, locale), style = MaterialTheme.typography.labelSmall, color = color)
@@ -373,6 +395,7 @@ private enum class Mark(@param:DrawableRes val icon: Int, val description: Int) 
     Locked(R.drawable.ic_lock, R.string.content_description_locked),
     Charging(R.drawable.ic_bolt, R.string.content_description_charging),
     Low(R.drawable.ic_battery_alert, R.string.content_description_battery_low),
+    Workout(R.drawable.ic_directions_run, R.string.workout_mark),
     Playback(R.drawable.ic_play_arrow, R.string.playback_mark),
     Airplane(R.drawable.ic_flight, R.string.content_description_airplane),
     DoNotDisturb(R.drawable.ic_do_not_disturb_on, R.string.content_description_dnd),

@@ -153,6 +153,9 @@ fun LauncherNav(
     val haptics = LocalHapticFeedback.current
     var cantOpen by remember { mutableStateOf(false) }
 
+    // A workout under way, as its app says it: on a locked watch too, where its mark says only that there is one
+    val workout = items.firstOrNull { it.workout }?.contentIntent
+
     // What is played, while there is something to show: playing, or paused for less than a minute (D71). The minute
     // is counted again when the screen comes on – nothing counts while the watch sleeps
     val playing by app.playback.info.collectAsState()
@@ -255,6 +258,7 @@ fun LauncherNav(
                 locked = lock.locked,
                 playing = playingShown?.playing == true,
                 onPlayback = { if (Route.Playback !in backStack) backStack.add(Route.Playback) },
+                onWorkout = workout?.let { open -> { if (!app.notifications.send(open)) cantOpen = true } },
                 // Only the PIN, then the face as it was (owner, 17 Dec 2026)
                 onLockedTap = { gate.afterUnlock { } },
                 onSlotTap = { x, y ->

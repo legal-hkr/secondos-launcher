@@ -80,6 +80,8 @@ data class NotificationItem(
     val messages: List<NotificationMessage> = emptyList(),
     /** The time the notification counts, in place of when it came; null for most. */
     val chronometer: Chronometer? = null,
+    /** A workout under way: ongoing, of Android's category for one, and leading to it. The face shows it by a mark, and a waking watch stays with it (Zdrowie's LOGIKA §52). */
+    val workout: Boolean = false,
     /** Shown as a locked watch shows a private notification: the public version or "New notification" ([forLockedWatch]). */
     val redacted: Boolean = false,
 )
@@ -361,6 +363,7 @@ class Notifications(private val context: Context) {
         } catch (e: Exception) {
             sbn.packageName
         }
+        val ongoing = n.flags and Notification.FLAG_ONGOING_EVENT != 0
         return NotificationItem(
             key = sbn.key,
             groupKey = if (sbn.isGroup && n.group != null) sbn.groupKey else null,
@@ -370,7 +373,7 @@ class Notifications(private val context: Context) {
             title = title,
             text = text,
             fullText = messages?.takeIf { it.isNotBlank() } ?: big ?: text,
-            ongoing = n.flags and Notification.FLAG_ONGOING_EVENT != 0 || n.flags and Notification.FLAG_NO_CLEAR != 0,
+            ongoing = ongoing || n.flags and Notification.FLAG_NO_CLEAR != 0,
             clearable = sbn.isClearable,
             actions = n.actions.orEmpty().mapNotNull(::action),
             contentIntent = n.contentIntent,
@@ -381,6 +384,7 @@ class Notifications(private val context: Context) {
             messages = conversation,
             avatar = n.getLargeIcon()?.let { PhoneIcon(extras.getString(EXTRA_AVATAR_HASH)?.takeIf { phoneApp != null } ?: "${sbn.key}@${sbn.postTime}", it) },
             chronometer = if (extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER) && n.`when` > 0) Chronometer(n.`when`, extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN)) else null,
+            workout = ongoing && n.category == CATEGORY_WORKOUT && n.contentIntent != null,
             lockscreen = LockscreenFacts(
                 visibility = n.visibility,
                 visibilityOverride = ranking?.let { LockscreenVisibility.override(it) } ?: LockscreenVisibility.NO_OVERRIDE,
@@ -397,6 +401,9 @@ class Notifications(private val context: Context) {
     }
 
     companion object {
+        /** `Notification.CATEGORY_WORKOUT`, which Android names from version 12 on. */
+        private const val CATEGORY_WORKOUT = "workout"
+
         /** The phone link's bridge, and what lets it show a phone app's name (`Notification.EXTRA_SUBSTITUTE_APP_NAME`, system API). */
         private const val BRIDGE_PACKAGE = "sh.hnet.watch.bridge"
         private const val EXTRA_SUBSTITUTE_APP_NAME = "android.substName"

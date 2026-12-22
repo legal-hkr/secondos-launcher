@@ -7,6 +7,8 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.SystemClock
 import android.os.UserManager
@@ -275,7 +277,23 @@ class LauncherApplication : Application() {
         // while it was off stays in front
         val top = topActivity()
         lock.refresh()
-        if ((target == WakeTarget.FACE || lock.status.value.locked) && top != homeActivity && top == topAtSleep) bringFace()
+        if (top == homeActivity || top != topAtSleep) return
+        if (lock.status.value.locked || target == WakeTarget.FACE && !workoutInFront(top)) bringFace()
+    }
+
+    /**
+     * [top] shows a workout under way: it stays in front however long the watch slept, as on Wear OS (owner, 22 Dec
+     * 2026). Its app says so twice: with the ongoing notification, and by declaring that nothing is to cover this very
+     * screen (`android:immersive`). Not by what the activity in front asks for at the moment: waking from the always-on
+     * screen, that tells of the dream's own window (review).
+     */
+    private fun workoutInFront(top: ComponentName?): Boolean {
+        if (top == null || notifications.items.value.none { it.workout && it.packageName == top.packageName }) return false
+        return try {
+            packageManager.getActivityInfo(top, 0).flags and ActivityInfo.FLAG_IMMERSIVE != 0
+        } catch (e: PackageManager.NameNotFoundException) {
+            false
+        }
     }
 
     /**

@@ -91,4 +91,5 @@
     <string name="playback_next">Next</string>
     <string name="playback_volume">Phone volume</string>
     <string name="playback_mark">Playing</string>
+    <string name="workout_mark">Workout in progress</string>
 </resources>
