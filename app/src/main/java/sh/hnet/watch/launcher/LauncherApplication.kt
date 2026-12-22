@@ -13,6 +13,7 @@ import android.os.UserManager
 import android.provider.Settings
 import android.util.Log
 import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.Flow
@@ -50,6 +51,15 @@ import sh.hnet.watch.launcher.system.disableSystemBars
 
 /** The platform's activity that holds a dream's window (DreamService), in the dream's own package. */
 private const val DREAM_ACTIVITY = "android.service.dreams.DreamActivity"
+
+/**
+ * The compatibility package's word that an app's source of data for faces has something new (it answers Wear's
+ * update requests under Wear's home's name): the source's component and, when the app named them, the slots.
+ */
+private const val ACTION_SLOT_SOURCE_CHANGED = "sh.hnet.watch.launcher.action.SLOT_SOURCE_CHANGED"
+private const val EXTRA_SOURCE = "sh.hnet.watch.launcher.extra.SOURCE"
+private const val EXTRA_SOURCE_SLOTS = "sh.hnet.watch.launcher.extra.SOURCE_SLOTS"
+private const val PERMISSION_SLOT_SOURCES = "sh.hnet.watch.launcher.permission.SLOT_SOURCES"
 
 /**
  * The launcher's process is persistent (LOGIKA §1): it starts with the system and lives as long as the watch runs,
@@ -219,12 +229,24 @@ class LauncherApplication : Application() {
         }
         // The face's slots: filled when the face is ready and whenever its settings change, the battery's as it goes
         scope.launch { faceHost.look.collect { faceHost.fillSlots() } }
+        // … and when the face comes back in front on a watch that is awake: what apps give may have changed under
+        // another screen (the steps' goal set in Zdrowie), and nobody was asked meanwhile (review)
+        scope.launch { faceInFrontNow.distinctUntilChanged().collect { front -> if (front) faceHost.fillSlots() } }
         scope.launch { status.status.map { it.batteryLevel }.distinctUntilChanged().collect { faceHost.setBatteryLevel(it) } }
         // A slot's text that follows the time carries the time zone it was made in (review)
         val zone = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) = faceHost.fillSlots()
         }
         ContextCompat.registerReceiver(this, zone, IntentFilter(Intent.ACTION_TIMEZONE_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED)
+        // An app's source of data for faces has something new: Wear's sources say so to Wear's home, which on
+        // SecondOS is the compatibility package (secondos-vendor), and it passes the word on – only it may
+        val sources = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                val component = IntentCompat.getParcelableExtra(intent, EXTRA_SOURCE, ComponentName::class.java) ?: return
+                faceHost.sourceChanged(component, intent.getIntArrayExtra(EXTRA_SOURCE_SLOTS)) { faceInFront }
+            }
+        }
+        ContextCompat.registerReceiver(this, sources, IntentFilter(ACTION_SLOT_SOURCE_CHANGED), PERMISSION_SLOT_SOURCES, null, ContextCompat.RECEIVER_EXPORTED)
         scope.launch {
             wake.screenOn.collect { on ->
                 if (on) return@collect

@@ -84,7 +84,20 @@
         android:name="android.permission.TRUST_LISTENER"
         tools:ignore="ProtectedPermissions" />
 
+    <!-- Apps' sources of data for the faces' slots (Wear's complication data sources): their services are bound under
+         this permission, which Wear OS's home holds – on SecondOS the compatibility package defines it
+         (secondos-vendor/apps/wearable-compat), for apps signed as the system -->
+    <uses-permission android:name="com.google.android.wearable.permission.BIND_COMPLICATION_PROVIDER" />
+    <!-- A source's word that it has something new comes from the compatibility package alone: only it holds this -->
+    <permission
+        android:name="sh.hnet.watch.launcher.permission.SLOT_SOURCES"
+        android:protectionLevel="signature" />
+
     <queries>
+        <!-- Apps' sources of data for the faces' slots -->
+        <intent>
+            <action android:name="android.support.wearable.complications.ACTION_COMPLICATION_UPDATE_REQUEST" />
+        </intent>
         <!-- Watch faces: live wallpapers with a control service and an editor -->
         <intent>
             <action android:name="android.service.wallpaper.WallpaperService" />

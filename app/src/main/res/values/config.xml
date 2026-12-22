@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The app's source of data that stands for the system's "steps" in a watch face's slot (Wear's
+         SystemDataSources.DATA_SOURCE_STEP_COUNT): on Wear OS the system counts them itself, on SecondOS Zdrowie does.
+         Empty: no steps for the faces. -->
+    <string name="config_stepsDataSource" translatable="false">sh.hnet.watch.health/sh.hnet.watch.health.face.StepsDataSource</string>
+</resources>

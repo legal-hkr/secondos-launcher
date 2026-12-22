@@ -1,5 +1,6 @@
 package sh.hnet.watch.launcher.ui
 
+import android.app.PendingIntent
 import android.content.ActivityNotFoundException
 import sh.hnet.watch.launcher.media.PlaybackInfo
 import androidx.compose.runtime.produceState
@@ -285,7 +286,8 @@ fun LauncherNav(
                 // Only the PIN, then the face as it was (owner, 17 Dec 2026)
                 onLockedTap = { gate.afterUnlock { } },
                 onSlotTap = { x, y ->
-                    when (app.faceHost.slotAt(x, y)) {
+                    val tap = app.faceHost.slotAt(x, y)
+                    when (tap?.source) {
                         null -> false
                         // The battery: its page in Settings, by Android's own action for it
                         is SlotSource.Battery -> {
@@ -294,6 +296,19 @@ fun LauncherNav(
                         }
                         // The day of the week leads nowhere: the watch has no calendar
                         is SlotSource.DayOfWeek -> true
+                        // What an app's source said a tap opens (Zdrowie for the steps); another app, so past the PIN
+                        is SlotSource.App -> {
+                            tap.action?.let { action ->
+                                gate.run {
+                                    try {
+                                        action.send()
+                                    } catch (e: PendingIntent.CanceledException) {
+                                        cantOpen = true
+                                    }
+                                }
+                            }
+                            true
+                        }
                     }
                 },
                 onLongPress = {

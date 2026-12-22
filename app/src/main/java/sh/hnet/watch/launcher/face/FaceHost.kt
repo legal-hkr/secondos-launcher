@@ -4,6 +4,7 @@ import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Context
 import android.graphics.Bitmap
+import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import androidx.wear.watchface.RenderParameters
@@ -15,6 +16,7 @@ import androidx.wear.watchface.client.InteractiveWatchFaceClient
 import androidx.wear.watchface.client.WatchFaceControlClient
 import androidx.wear.watchface.client.WatchFaceId
 import androidx.wear.watchface.client.WatchUiState
+import androidx.wear.watchface.complications.data.ComplicationData
 import androidx.wear.watchface.editor.EditorRequest
 import androidx.wear.watchface.editor.WatchFaceEditorContract
 import androidx.wear.watchface.style.UserStyle
@@ -24,6 +26,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneOffset
+import java.util.concurrent.Executors
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -147,6 +150,7 @@ class FaceHost(
         editing = false
     }
 
+    private val power = context.getSystemService(PowerManager::class.java)
     private var job: Job? = null
     private var lastCrashAt = 0L
 
@@ -183,7 +187,7 @@ class FaceHost(
     @Volatile private var liveClient: InteractiveWatchFaceClient? = null
 
     /** The data in the running face's slots, and where those slots are. */
-    private val slots = FaceSlots(context)
+    private val slots = FaceSlots(context, WearSources(context, Executors.newSingleThreadExecutor { Thread(it, "face-sources") }), ::giveSlots)
 
     /** Hosts the face chosen last (or the profile's default) once, at the launcher's start. */
     fun start() {
@@ -397,19 +401,35 @@ class FaceHost(
         val client = liveClient ?: return
         toFace.trySend {
             if (liveClient !== client) return@trySend
-            slots.fill(client)
+            slots.fill(client.complicationSlotsState)
             // The face went while it was asked: what was just remembered of its slots is nobody's (review – taps on
             // the next face would have been taken for them)
             if (liveClient !== client) slots.clear()
         }
     }
 
+    /** Data for the running face's slots, whenever it is there: in the order of the other calls to the face. */
+    private fun giveSlots(data: Map<Int, ComplicationData>) {
+        val client = liveClient ?: return
+        toFace.trySend { if (liveClient === client) client.updateComplicationData(data) }
+    }
+
     /** The battery's level, for the slots that show it: they follow it, also on the always-on screen of a sleeping watch. */
     fun setBatteryLevel(level: Int) {
         if (slots.level == level) return
         slots.level = level
-        val client = liveClient ?: return
-        toFace.trySend { if (liveClient === client) slots.battery(client) }
+        slots.battery()
+    }
+
+    /**
+     * An app says its source of data for faces has something new (Wear's update request, which the system's
+     * compatibility package passes on): the slots that show it are asked again – while someone can see them
+     * ([shown]: the face is what is on the screen). On a sleeping watch, the always-on screen too, and under another
+     * screen, what the app has is asked for when the watch wakes or the face comes back (owner's D151).
+     */
+    fun sourceChanged(component: ComponentName, ids: IntArray?, shown: () -> Boolean) {
+        val seen = { !ambient && power.isInteractive && shown() }
+        if (seen()) slots.changed(component.flattenToString(), ids, seen)
     }
 
     /**
@@ -417,7 +437,7 @@ class FaceHost(
      * the host's to answer, not the face's (owner's D134 – the faces open their maker's apps by name, which SecondOS
      * doesn't have).
      */
-    fun slotAt(x: Int, y: Int): SlotSource? = slots.at(x, y)
+    fun slotAt(x: Int, y: Int): SlotTap? = slots.at(x, y)
 
     private fun uiState(ambient: Boolean) = WatchUiState(inAmbientMode = ambient, interruptionFilter = NotificationManager.INTERRUPTION_FILTER_ALL)
 
