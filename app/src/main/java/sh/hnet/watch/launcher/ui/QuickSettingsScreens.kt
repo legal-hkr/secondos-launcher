@@ -416,7 +416,7 @@ fun BrightnessScreen(quick: QuickSettings) {
             .focusRequester(focus)
             .focusable(),
     ) {
-        LevelIndicator(value = { step / BRIGHTNESS_STEPS.toFloat() }, modifier = Modifier.align(Alignment.CenterEnd))
+        LevelIndicator(value = { step / BRIGHTNESS_STEPS.toFloat() }, modifier = Modifier.align(Alignment.CenterStart))
         Stepper(
             value = step,
             onValueChange = ::set,

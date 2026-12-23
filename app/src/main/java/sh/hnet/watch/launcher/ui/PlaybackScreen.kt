@@ -184,7 +184,7 @@ fun PlaybackScreen(info: PlaybackInfo, playback: Playback, phoneAway: Boolean, c
         }
         if (volumeShown && info.volumeMax > 0) {
             val description = stringResource(R.string.playback_volume)
-            LevelIndicator(value = { latest.volume / latest.volumeMax.coerceAtLeast(1).toFloat() }, modifier = Modifier.align(Alignment.CenterEnd).semantics { contentDescription = description })
+            LevelIndicator(value = { latest.volume / latest.volumeMax.coerceAtLeast(1).toFloat() }, modifier = Modifier.align(Alignment.CenterStart).semantics { contentDescription = description })
         } else if (info.duration > 0) {
             // From 28° to 332° of the circle, clockwise from the top: TimeText's place stays free (§4.2.1)
             // The component reads its progress in a function it keeps from its first composition: what that reads must
