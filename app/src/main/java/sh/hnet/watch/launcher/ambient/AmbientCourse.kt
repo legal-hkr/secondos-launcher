@@ -7,6 +7,11 @@ package sh.hnet.watch.launcher.ambient
  * The course: [begin] – the face in its ambient look, the screen in its low-power state at the always-on
  * brightness, and left to rest once the face has had its time; then, each [minute], one frame; until the watch wakes ([end]) or there is nothing to show any
  * more ([off]: taken off, saving its battery, locked), after which the screen stays off until the watch wakes.
+ *
+ * An app's screen may stay in the face's place, drawn by the app itself whenever it likes (a workout, once a second):
+ * then the face is left as it is behind it, and the screen never rests – at rest it wouldn't show what is drawn. What
+ * is left for each minute is the brightness, and whether there is something to show at all. The app's screen gone,
+ * the face takes over ([face]).
  */
 class AmbientCourse(
     private val out: Out,
@@ -54,6 +59,9 @@ class AmbientCourse(
     var showing = false
         private set
 
+    /** An app's screen is what stays, not the face. */
+    private var byApp = false
+
     /** The face was put into its ambient look and hasn't been taken out of it yet. */
     private var began = false
 
@@ -62,21 +70,32 @@ class AmbientCourse(
     private var lit = 0
 
     /**
-     * The watch went to sleep with the face to stay: the face's ambient look and the always-on brightness at once.
+     * The watch went to sleep with the face to stay – or, [byApp], an app's screen: the face's ambient look and the always-on brightness at once.
      * (A gradual change of brightness was tried and set aside, owner, 21 Dec 2026: this watch's system changes a
      * brightness only in jumps, the launcher's own steps worked, but the face blinked at the start of them.)
      */
-    fun begin() {
+    fun begin(byApp: Boolean = false) {
         if (showing) return
         showing = true
-        began = true
+        this.byApp = byApp
         out.awake(true)
         out.light(true)
         out.clock()
-        out.faceAmbient(true)
+        if (!byApp) ambient()
         draw()
         out.restAfter(SETTLE_MS)
         out.atNextMinute()
+    }
+
+    /** The app's screen that stayed is over: from now on it is the face that stays. */
+    fun face() {
+        if (!showing || !byApp) return
+        byApp = false
+        out.awake(true)
+        out.clock()
+        ambient()
+        draw()
+        out.restAfter(SETTLE_MS)
     }
 
     /** A minute began, or the clock was set. */
@@ -92,7 +111,7 @@ class AmbientCourse(
         // Drawing needs the screen out of its rest (DreamService.setDozeScreenState: a suspended screen may not show
         // what is drawn)
         draw()
-        out.faceFrame()
+        if (!byApp) out.faceFrame()
         out.restAfter(FRAME_MS)
         out.atNextMinute()
     }
@@ -109,12 +128,12 @@ class AmbientCourse(
         out.draw(now)
     }
 
-    /** The frame under way has had its time: the screen rests, in the light as last measured, and the watch sleeps. */
+    /** The frame under way has had its time: the screen rests – an app's stays ready to be drawn to –, in the light as last measured, and the watch sleeps. */
     fun rested() {
         if (!showing) return
         drawing = false
         lit = brightness()
-        out.rest(lit)
+        if (byApp) out.draw(lit) else out.rest(lit)
         out.light(false)
         out.awake(false)
     }
@@ -134,6 +153,11 @@ class AmbientCourse(
     fun end() {
         if (showing) stop()
         awaken()
+    }
+
+    private fun ambient() {
+        began = true
+        out.faceAmbient(true)
     }
 
     private fun awaken() {

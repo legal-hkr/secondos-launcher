@@ -187,7 +187,14 @@ class LauncherApplication : Application() {
     val homeStaysNow: Flow<Boolean> get() = combine(_homeFront, _homeStays) { front, stays -> front && stays != null }
 
     /** What is on the screen now that the always-on screen leaves as it is (ambient/AmbientDreamService); null: nothing such. */
-    fun staysInFront(): Stays? = homeStays.takeIf { homeInFront }
+    fun staysInFront(): Stays? = if (homeInFront) homeStays else Stays.WORKOUT.takeIf { workoutInFront(topActivity()) }
+
+    /** [Stays.WORKOUT], to follow while the watch sleeps: looked at whenever a workout begins or ends, the home comes in front, and with each minute of the always-on screen. */
+    val workoutInFrontNow: Flow<Boolean>
+        get() {
+            val workouts = notifications.items.map { items -> items.filter { it.workout }.map { it.packageName } }.distinctUntilChanged()
+            return combine(workouts, ambient.now, _homeFront) { _, _, _ -> workoutInFront(topActivity()) }
+        }
 
     /** The home activity is in front (resumed). */
     var homeInFront: Boolean
@@ -311,7 +318,7 @@ class LauncherApplication : Application() {
     /**
      * The face in front, the launcher's screens above it closed ([HomeActivity.EXTRA_TO_FACE]). Not before the first run is over: until then Settings' first run is the home screen, and bringing the face would skip its steps (Settings LOGIKA-5a §3).
      */
-    private fun bringFace() {
+    fun bringFace() {
         if (Settings.Secure.getInt(contentResolver, SettingKeys.USER_SETUP_COMPLETE, 0) == 0) return
         try {
             startActivity(

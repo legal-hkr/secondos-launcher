@@ -18,6 +18,7 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import sh.hnet.watch.launcher.LauncherApplication
 import sh.hnet.watch.launcher.face.FaceState
 import sh.hnet.watch.launcher.system.DozingDream
@@ -27,10 +28,10 @@ import sh.hnet.watch.launcher.ui.WindowOwner
 
 private const val TAG = "AmbientDream"
 
-/** What the always-on screen leaves in front as it is, no window over it: the face, the playback screen. */
-enum class Stays { FACE, PLAYBACK }
+/** What the always-on screen leaves in front as it is, no window over it: the face, the playback screen, an app's workout. */
+enum class Stays { FACE, PLAYBACK, WORKOUT }
 
-/** A dream whose window hasn't come up by then dozes with the screen off instead of leaving it on. */
+/** A dream whose window hasn't come up by then – or the face, brought in a workout's place – dozes with the screen off instead of leaving it on. */
 private const val WINDOW_MS = 3000L
 
 /**
@@ -42,8 +43,10 @@ private const val WINDOW_MS = 3000L
  *   and the home shows it in its ambient look (`FaceScreen`). A window put over it would cost a black moment: going
  *   to sleep, Android swaps windows without a transition, the old one gone before the new one has drawn (owner: the
  *   face vanished, came back, and only then dimmed).
- * - The playback screen is in front, which has a look of its own for this ([Stays.PLAYBACK]; owner, 22 Dec 2026): it
- *   stays too, without a window of this dream's, and as with the face it is the one thing in front that counts.
+ * - The playback screen is in front, which has a look of its own for this ([Stays.PLAYBACK]; owner, 22 Dec 2026), or
+ *   an app's screen with a workout under way ([Stays.WORKOUT]), drawn by its app: they stay too, without a window of
+ *   this dream's, and as with the face it is the one thing in front that counts. The workout over while the watch
+ *   sleeps, the face is brought in front and stays instead.
  * - Something else is in front, an app or one of the launcher's screens: a window over it, see-through to what is
  *   under every window on a watch – the wallpaper, which is the face. The launcher's own face isn't a wallpaper and
  *   is drawn in that window, in its ambient look. Here the black moment stays: what was in front goes, the face comes.
@@ -168,12 +171,18 @@ class AmbientDreamService : DozingDream(), AmbientDisplay.Screen {
             return
         }
         try {
-            app.ambient.begin(this)
+            app.ambient.begin(this, byApp = stays == Stays.WORKOUT)
             // What stays does so as it is, with no window of this dream's over it: whatever comes in front of it while
             // the watch sleeps – another app's screen, one of the launcher's own – would show on the always-on
             // screen as if the watch were awake. Then the screen goes off instead (review)
             if (way == Way.STAYS) {
                 watching = app.scope.launch {
+                    if (stays == Stays.WORKOUT) {
+                        app.workoutInFrontNow.first { !it }
+                        app.ambient.face(this@AmbientDreamService)
+                        app.bringFace()
+                        withTimeoutOrNull(WINDOW_MS) { app.homeStaysNow.first { it } }
+                    }
                     app.homeStaysNow.first { !it }
                     app.ambient.lost(this@AmbientDreamService)
                 }

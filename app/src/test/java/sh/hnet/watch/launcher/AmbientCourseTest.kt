@@ -61,6 +61,34 @@ class AmbientCourseTest {
         assertEquals(listOf("awake", "light on", "clock", "draw 60", "face frame", "rest after 1000", "at next minute"), log.taken())
     }
 
+    @Test fun anAppsScreenIsDrawnByItsAppAndNeverRests() {
+        course.begin(byApp = true)
+        assertEquals(listOf("awake", "light on", "clock", "draw 42", "rest after 1500", "at next minute"), log.taken())
+        brightness = 17
+        course.rested()
+        assertEquals(listOf("draw 17", "light off", "asleep"), log.taken())
+        // Each minute only the brightness; the face behind it is left alone
+        course.minute()
+        assertEquals(listOf("awake", "light on", "clock", "draw 17", "rest after 1000", "at next minute"), log.taken())
+        course.end()
+        assertEquals(listOf("cancel", "light off", "asleep"), log.taken())
+    }
+
+    @Test fun theFaceTakesOverFromAnAppsScreen() {
+        course.begin(byApp = true)
+        course.rested()
+        log.taken()
+        course.face()
+        assertEquals(listOf("awake", "clock", "face ambient", "draw 42", "rest after 1500"), log.taken())
+        course.rested()
+        assertEquals(listOf("rest 42", "light off", "asleep"), log.taken())
+        // Only once, and only from an app
+        course.face()
+        assertEquals(emptyList<String>(), log.taken())
+        course.end()
+        assertEquals(listOf("cancel", "light off", "asleep", "face awake"), log.taken())
+    }
+
     @Test fun eachMinuteIsOneFrame() {
         course.begin()
         course.rested()

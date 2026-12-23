@@ -141,8 +141,8 @@ class AmbientDisplay(
         locked = keyguard.isKeyguardLocked || lock.locksWithScreen,
     )
 
-    /** The watch went to sleep with the face to stay: [screen] shows it from now until [end]. */
-    fun begin(screen: Screen) {
+    /** The watch went to sleep with the face to stay – or, [byApp], the app's screen that is in front: [screen] shows it from now until [end]. */
+    fun begin(screen: Screen, byApp: Boolean = false) {
         val before = this.screen
         // Another dream's sleep that was never ended: over now, so this one begins anew and its screen is told what
         // to do – a dream that isn't would leave the screen on
@@ -161,7 +161,12 @@ class AmbientDisplay(
             )
         }
         this.screen = screen
-        course.begin()
+        course.begin(byApp)
+    }
+
+    /** The app's screen that [screen] left in front is over: the face stays from now on; whoever says so brings it in front. */
+    fun face(screen: Screen) {
+        if (this.screen === screen) course.face()
     }
 
     /**
