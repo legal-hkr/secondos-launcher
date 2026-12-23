@@ -27,18 +27,23 @@ import sh.hnet.watch.launcher.ui.WindowOwner
 
 private const val TAG = "AmbientDream"
 
+/** What the always-on screen leaves in front as it is, no window over it: the face, the playback screen. */
+enum class Stays { FACE, PLAYBACK }
+
 /** A dream whose window hasn't come up by then dozes with the screen off instead of leaving it on. */
 private const val WINDOW_MS = 3000L
 
 /**
  * The watch's doze component (`config_dozeComponent`): Android starts it every time the watch goes to sleep, and what
- * it asks for is what the sleeping watch's screen does. Three ways ([Way]):
+ * it asks for is what the sleeping watch's screen does ([Way]):
  * - Nothing to show – the option off, the watch off the wrist, saving its battery or locked ([AmbientDisplay.shows]):
  *   no window, the screen off, which is how the watch always slept.
  * - The face is what is on the screen (the home, nothing over the face): no window either – the face simply stays,
  *   and the home shows it in its ambient look (`FaceScreen`). A window put over it would cost a black moment: going
  *   to sleep, Android swaps windows without a transition, the old one gone before the new one has drawn (owner: the
  *   face vanished, came back, and only then dimmed).
+ * - The playback screen is in front, which has a look of its own for this ([Stays.PLAYBACK]; owner, 22 Dec 2026): it
+ *   stays too, without a window of this dream's, and as with the face it is the one thing in front that counts.
  * - Something else is in front, an app or one of the launcher's screens: a window over it, see-through to what is
  *   under every window on a watch – the wallpaper, which is the face. The launcher's own face isn't a wallpaper and
  *   is drawn in that window, in its ambient look. Here the black moment stays: what was in front goes, the face comes.
@@ -54,9 +59,12 @@ class AmbientDreamService : DozingDream(), AmbientDisplay.Screen {
     private val app get() = application as LauncherApplication
     private val handler = Handler(Looper.getMainLooper())
     private var way = Way.OFF
+
+    /** What stays, [Way.STAYS]. */
+    private var stays: Stays? = null
     private var started = false
 
-    /** While the face stays without a window over it: watching that it stays in front. */
+    /** While something stays without a window over it: watching that it stays in front. */
     private var watching: Job? = null
 
     /** The window made see-through: each window once – a changed text size or language brings a new one. */
@@ -78,8 +86,10 @@ class AmbientDreamService : DozingDream(), AmbientDisplay.Screen {
         way = try {
             when {
                 !app.ambient.shows() -> Way.OFF
-                app.faceInFront -> Way.STAYS
-                else -> Way.COVERS
+                else -> {
+                    stays = app.staysInFront()
+                    if (stays != null) Way.STAYS else Way.COVERS
+                }
             }
         } catch (e: RuntimeException) {
             Log.w(TAG, "Not known whether to show the face", e)
@@ -159,12 +169,12 @@ class AmbientDreamService : DozingDream(), AmbientDisplay.Screen {
         }
         try {
             app.ambient.begin(this)
-            // The face stays as it is, with no window of this dream's over it: whatever comes in front of it while
+            // What stays does so as it is, with no window of this dream's over it: whatever comes in front of it while
             // the watch sleeps – another app's screen, one of the launcher's own – would show on the always-on
             // screen as if the watch were awake. Then the screen goes off instead (review)
             if (way == Way.STAYS) {
                 watching = app.scope.launch {
-                    app.faceInFrontNow.first { !it }
+                    app.homeStaysNow.first { !it }
                     app.ambient.lost(this@AmbientDreamService)
                 }
             }

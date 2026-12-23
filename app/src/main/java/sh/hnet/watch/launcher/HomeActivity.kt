@@ -19,6 +19,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.launch
+import sh.hnet.watch.launcher.ambient.Stays
 import sh.hnet.watch.launcher.device.WakeTarget
 import sh.hnet.watch.launcher.lock.UnlockGate
 import sh.hnet.watch.launcher.system.SettingKeys
@@ -82,8 +83,15 @@ class HomeActivity : ComponentActivity() {
             snapshotFlow { Route.PowerMenu in backStack }.collect { open -> if (onlyPowerMenu && !open) finish() }
         }
         lifecycleScope.launch {
-            // For the always-on screen: whether the face is all there is to see here
-            snapshotFlow { backStack.size == 1 && backStack.last() == Route.Face && panels.panel == null && !welcome }.collect { app.faceAlone = it }
+            // For the always-on screen: whether the face is all there is to see here, or the playback screen
+            snapshotFlow {
+                when {
+                    welcome || panels.panel != null -> null
+                    backStack.lastOrNull() == Route.Playback -> Stays.PLAYBACK
+                    backStack.singleOrNull() == Route.Face -> Stays.FACE
+                    else -> null
+                }
+            }.collect { app.homeStays = it }
         }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.CREATED) {
@@ -140,7 +148,7 @@ class HomeActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        app.faceAlone = false
+        app.homeStays = null
         super.onDestroy()
     }
 

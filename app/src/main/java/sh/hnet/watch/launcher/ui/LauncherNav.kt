@@ -159,7 +159,8 @@ fun LauncherNav(
     // What is played, while there is something to show: playing, or paused for less than a minute (D71). The minute
     // is counted again when the screen comes on – nothing counts while the watch sleeps
     val playing by app.playback.info.collectAsState()
-    val playingShown by produceState<PlaybackInfo?>(null, playing, screenOn) {
+    // – but for the always-on screen's own minutes, with which it is looked at again
+    val playingShown by produceState<PlaybackInfo?>(null, playing, screenOn, ambientNow) {
         val now = playing
         if (now == null || !now.shownAt(SystemClock.elapsedRealtime())) {
             value = null
@@ -524,15 +525,20 @@ fun LauncherNav(
                         var last by remember { mutableStateOf(playingShown) }
                         playingShown?.let { last = it }
                         val ended = playingShown == null
-                        LaunchedEffect(ended) {
-                            if (ended) {
+                        LaunchedEffect(ended, ambient) {
+                            if (!ended) return@LaunchedEffect
+                            if (ambient) {
+                                // On the always-on screen the face takes its place at once: nobody looks at a screen
+                                // that ended there, and nothing counts seconds on a sleeping watch
+                                backStack.removeAll { it != Route.Face }
+                            } else {
                                 delay(PLAYBACK_ENDED_MS)
                                 backStack.remove(Route.Playback)
                             }
                         }
                         last?.let { info ->
                             val away = phoneConnected == false
-                            PlaybackScreen(info, app.playback, phoneAway = away, controlsEnabled = !ended && !(away && info.fromPhone), screenOn = screenOn)
+                            PlaybackScreen(info, app.playback, phoneAway = away, controlsEnabled = !ended && !(away && info.fromPhone), screenOn = screenOn, dimmed = ambientNow.takeIf { ambient })
                         }
                     }
                     entry<Route.NotificationGroup> { route ->

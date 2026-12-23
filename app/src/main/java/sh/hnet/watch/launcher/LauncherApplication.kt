@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.plus
 import sh.hnet.watch.launcher.ambient.AmbientDisplay
+import sh.hnet.watch.launcher.ambient.Stays
 import sh.hnet.watch.launcher.apps.AppRepository
 import sh.hnet.watch.launcher.device.ButtonPosition
 import sh.hnet.watch.launcher.device.DeviceProfile
@@ -165,24 +166,28 @@ class LauncherApplication : Application() {
     val homeFront: StateFlow<Boolean> = _homeFront.asStateFlow()
 
     /**
-     * The home shows the face and nothing else: no screen and no panel over it (kept by the home activity; main
-     * thread). With [homeInFront]: the face is what is on the screen.
+     * What the home shows that the always-on screen can leave as it is: the face and nothing over it, neither a screen
+     * nor a panel, or the playback screen; null: anything else (kept by the home activity; main thread). With
+     * [homeInFront] it is what is on the screen.
      */
-    var faceAlone: Boolean
-        get() = _faceAlone.value
+    var homeStays: Stays?
+        get() = _homeStays.value
         set(value) {
-            _faceAlone.value = value
+            _homeStays.value = value
         }
-    private val _faceAlone = MutableStateFlow(false)
+    private val _homeStays = MutableStateFlow<Stays?>(null)
 
-    /**
-     * The face is what is on the screen now: the always-on screen then needs no window of its own over it – the face
-     * simply stays (ambient/AmbientDreamService).
-     */
-    val faceInFront: Boolean get() = homeInFront && faceAlone
+    /** The face is what is on the screen now. */
+    val faceInFront: Boolean get() = homeInFront && homeStays == Stays.FACE
 
-    /** [faceInFront], to follow: something may come in front of the face while the watch sleeps. */
-    val faceInFrontNow: Flow<Boolean> get() = combine(_homeFront, _faceAlone) { front, alone -> front && alone }
+    /** [faceInFront], to follow. */
+    val faceInFrontNow: Flow<Boolean> get() = combine(_homeFront, _homeStays) { front, stays -> front && stays == Stays.FACE }
+
+    /** The home is in front with something that can stay, to follow: something else may come in front of it while the watch sleeps. */
+    val homeStaysNow: Flow<Boolean> get() = combine(_homeFront, _homeStays) { front, stays -> front && stays != null }
+
+    /** What is on the screen now that the always-on screen leaves as it is (ambient/AmbientDreamService); null: nothing such. */
+    fun staysInFront(): Stays? = homeStays.takeIf { homeInFront }
 
     /** The home activity is in front (resumed). */
     var homeInFront: Boolean

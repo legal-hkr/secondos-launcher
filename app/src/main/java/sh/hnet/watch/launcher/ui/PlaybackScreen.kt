@@ -1,8 +1,10 @@
 package sh.hnet.watch.launcher.ui
 
 import android.os.SystemClock
+import android.text.format.DateFormat
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.CompositingStrategy
@@ -46,10 +48,14 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.input.rotary.onRotaryScrollEvent
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -65,8 +71,12 @@ import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
+import androidx.wear.compose.material3.TimeSource
 import androidx.wear.compose.material3.TimeText
 import androidx.wear.compose.material3.touchTargetAwareSize
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import kotlinx.coroutines.delay
 import sh.hnet.watch.launcher.R
 import sh.hnet.watch.launcher.media.Playback
@@ -81,9 +91,18 @@ import kotlin.math.abs
  * volume's indicator stands in for the progress. No seeking (§4.2.4).
  *
  * @param controlsEnabled False without the phone (its line says so in the artist's place) and once the playback ended
+ * @param dimmed The always-on screen's minute while the watch sleeps with this on it; null: the watch is awake
  */
 @Composable
-fun PlaybackScreen(info: PlaybackInfo, playback: Playback, phoneAway: Boolean, controlsEnabled: Boolean, screenOn: Boolean) {
+fun PlaybackScreen(info: PlaybackInfo, playback: Playback, phoneAway: Boolean, controlsEnabled: Boolean, screenOn: Boolean, dimmed: LocalDateTime? = null) {
+    if (dimmed != null) {
+        // What is played as of this minute: a new track shows with the next one, when the screen is drawn anyway
+        val latest by rememberUpdatedState(info)
+        val away by rememberUpdatedState(phoneAway)
+        val minute = remember(dimmed) { latest to away }
+        DimmedPlayback(minute.first, minute.second, dimmed)
+        return
+    }
     // The time and the arc move once a second while playing, on whole seconds of the position (§4.2.1): no frame-by-frame drawing
     val now by produceState(SystemClock.elapsedRealtime(), info, screenOn) {
         value = SystemClock.elapsedRealtime()
@@ -131,31 +150,15 @@ fun PlaybackScreen(info: PlaybackInfo, playback: Playback, phoneAway: Boolean, c
             .focusRequester(focus)
             .focusable(),
     ) {
-        info.cover?.let { cover ->
-            val image = remember(cover) { BitmapPainter(cover.asImageBitmap()) }
-            // Wear M3's own scrim over a picture, the one its image cards draw: no values of ours (SPEC §5.2)
-            Image(CardDefaults.containerPainter(image = image, contentScale = ContentScale.Crop), contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
-        }
+        Cover(info)
         ScreenScaffold(timeText = { TimeText() }) {
             Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                 // The lines of text keep clear of the round edge; the controls take the screen's width, which they need
                 // (owner's test: inside the same margins the row didn't fit, and the last button was squeezed off centre)
-                Row(Modifier.padding(horizontal = TEXT_MARGIN), verticalAlignment = Alignment.CenterVertically) {
-                    // With a cover the phone's mark; without one the app's own icon, when there is one
-                    val icon = info.appIcon.takeIf { info.cover == null }
-                    if (icon != null) {
-                        Image(remember(icon) { icon.asImageBitmap() }, contentDescription = null, modifier = Modifier.size(14.dp))
-                    } else if (info.fromPhone) {
-                        Icon(painterResource(R.drawable.ic_mobile), contentDescription = stringResource(R.string.label_from_phone), modifier = Modifier.size(12.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    info.appName?.let {
-                        Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 4.dp))
-                    }
-                }
+                Source(info)
                 // A title too long for its line scrolls, as in the family's Music app (owner, 18 Dec 2026; the SPEC's §4.2.1 had an ellipsis)
                 Text(info.title.orEmpty(), Modifier.padding(horizontal = TEXT_MARGIN).titleMarquee(), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onBackground, maxLines = 1)
-                val second = if (phoneAway && info.fromPhone) stringResource(R.string.phone_not_connected) else info.artist ?: info.album
-                Text(second.orEmpty(), Modifier.padding(horizontal = TEXT_MARGIN), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                Artist(info, phoneAway)
                 Spacer(Modifier.height(4.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     // A missing action disables its button; it keeps its place, so play/pause stays centred (§4.2.2)
@@ -196,6 +199,84 @@ fun PlaybackScreen(info: PlaybackInfo, playback: Playback, phoneAway: Boolean, c
         }
     }
 }
+
+/** The cover, if there is one, under Wear M3's own scrim over a picture, the one its image cards draw: no values of ours (SPEC §5.2). */
+@Composable
+private fun Cover(info: PlaybackInfo, modifier: Modifier = Modifier) {
+    val cover = info.cover ?: return
+    val image = remember(cover) { BitmapPainter(cover.asImageBitmap()) }
+    Image(CardDefaults.containerPainter(image = image, contentScale = ContentScale.Crop), contentDescription = null, modifier = modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
+}
+
+/** Where it comes from: with a cover the phone's mark, without one the app's own icon, when there is one, and the app's name. */
+@Composable
+private fun Source(info: PlaybackInfo, style: TextStyle = MaterialTheme.typography.labelSmall) {
+    Row(Modifier.padding(horizontal = TEXT_MARGIN), verticalAlignment = Alignment.CenterVertically) {
+        val icon = info.appIcon.takeIf { info.cover == null }
+        if (icon != null) {
+            Image(remember(icon) { icon.asImageBitmap() }, contentDescription = null, modifier = Modifier.size(14.dp))
+        } else if (info.fromPhone) {
+            Icon(painterResource(R.drawable.ic_mobile), contentDescription = stringResource(R.string.label_from_phone), modifier = Modifier.size(12.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        info.appName?.let {
+            Text(it, style = style, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 4.dp))
+        }
+    }
+}
+
+/** The artist, or that the phone isn't connected. */
+@Composable
+private fun Artist(info: PlaybackInfo, phoneAway: Boolean, style: TextStyle = MaterialTheme.typography.bodySmall) {
+    val text = if (phoneAway && info.fromPhone) stringResource(R.string.phone_not_connected) else info.artist ?: info.album
+    Text(text.orEmpty(), Modifier.padding(horizontal = TEXT_MARGIN), style = style, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+}
+
+/**
+ * The playback screen on the always-on screen at [now] (design SPEC §4.5 of Zdrowie's revision 6, board HR22): the
+ * cover, the time and what is played, all where they are on the screen on – the controls and the line of the time only
+ * keep their room –, in the usual weight and without anything that moves. All but the clock shifts a little each
+ * minute, so that nothing is lit for long in one place – not at first: as the screen dims nothing moves (owner, 23
+ * Dec 2026).
+ */
+@Composable
+private fun DimmedPlayback(info: PlaybackInfo, phoneAway: Boolean, now: LocalDateTime) {
+    val began = remember { now.truncatedTo(ChronoUnit.MINUTES) }
+    // The clock may be set back in between
+    val (x, y) = SHIFTS[ChronoUnit.MINUTES.between(began, now).mod(SHIFTS.size)]
+    val shifted = Modifier.offset(x, y)
+    val pattern = if (DateFormat.is24HourFormat(LocalContext.current)) "HH:mm" else "h:mm"
+    // The minute of the frame, not the system's: its own broadcast doesn't come to a sleeping watch
+    val time = object : TimeSource {
+        @Composable
+        override fun currentTime(): String = now.format(DateTimeFormatter.ofPattern(pattern))
+    }
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        Cover(info, shifted)
+        ScreenScaffold(timeText = { TimeText(timeSource = time) }) {
+            Column(shifted.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                Source(info, MaterialTheme.typography.labelSmall.regular())
+                // One too long for its line begins where it does on the screen on, not in the middle of what the ellipsis leaves
+                Text(
+                    info.title.orEmpty(),
+                    Modifier.padding(horizontal = TEXT_MARGIN),
+                    style = MaterialTheme.typography.titleMedium.regular(),
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Artist(info, phoneAway, MaterialTheme.typography.bodySmall.regular())
+                Spacer(Modifier.height(4.dp + IconToggleButtonDefaults.LargeSize + 4.dp))
+                Text("", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+            }
+        }
+    }
+}
+
+/** Words on the always-on screen: at their usual size, not in bold – fewer points lit. */
+private fun TextStyle.regular(): TextStyle = copy(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Normal)
+
+/** Where the picture stands, minute by minute since the screen dimmed: first its own place, then around it, up to 2 dp away. */
+private val SHIFTS = listOf(0.dp to 0.dp, 2.dp to 0.dp, 2.dp to 2.dp, 0.dp to 2.dp, (-2).dp to 2.dp, (-2).dp to 0.dp, (-2).dp to (-2).dp, 0.dp to (-2).dp, 2.dp to (-2).dp)
 
 /**
  * Play or pause (SPEC §4.2.6): Wear M3's toggle, a circle while playing and the theme's medium shape while paused – as
