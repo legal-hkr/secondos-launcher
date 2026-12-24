@@ -17,8 +17,6 @@ import sh.hnet.watch.launcher.apps.AppEntry
 import sh.hnet.watch.launcher.cards.CardInfo
 import sh.hnet.watch.launcher.cards.isSign
 import sh.hnet.watch.launcher.device.ButtonPosition
-import java.io.ByteArrayOutputStream
-import java.security.MessageDigest
 
 /**
  * The launcher's options for the phone link's bridge (`sh.hnet.watch.bridge`), behind the signature permission
@@ -170,7 +168,7 @@ class OptionsProvider : ContentProvider() {
  * [icon]: what is drawn. Called on the provider's threads.
  */
 private class Pictures<T>(private val key: (T) -> Any, private val icon: (T) -> Drawable?) {
-    private class Picture(val hash: String, val bytes: ByteArray, val sign: Boolean)
+    private class Picture(val made: PhonePicture, val sign: Boolean)
 
     private var made: Any? = null
     private val kept = HashMap<Any, Picture?>()
@@ -186,14 +184,14 @@ private class Pictures<T>(private val key: (T) -> Any, private val icon: (T) -> 
 
     /** The hash of [one]'s icon, or null without one to draw (not tried again for this reading). */
     @Synchronized
-    fun hash(one: T): String? = picture(one)?.hash
+    fun hash(one: T): String? = picture(one)?.made?.hash
 
     /** Whether it is a sign in one color. */
     @Synchronized
     fun isSign(one: T): Boolean = picture(one)?.sign == true
 
     @Synchronized
-    fun bytes(hash: String): ByteArray? = kept.values.firstOrNull { it?.hash == hash }?.bytes
+    fun bytes(hash: String): ByteArray? = kept.values.firstOrNull { it?.made?.hash == hash }?.made?.bytes
 
     private fun picture(one: T): Picture? {
         val key = key(one)
@@ -203,8 +201,7 @@ private class Pictures<T>(private val key: (T) -> Any, private val icon: (T) -> 
 
     private fun make(one: T): Picture? = try {
         val bitmap = icon(one)?.toBitmap(PICTURE_PX, PICTURE_PX) ?: return null
-        val bytes = ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.WEBP_LOSSY, PICTURE_QUALITY, it) }.toByteArray()
-        Picture(MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }, bytes, bitmap.isSign)
+        Picture(PhonePicture.of(bitmap), bitmap.isSign)
     } catch (e: RuntimeException) {
         // An icon that can't be drawn: listed without one
         null
@@ -213,6 +210,5 @@ private class Pictures<T>(private val key: (T) -> Any, private val icon: (T) -> 
     private companion object {
         /** Near what a phone's list draws an app's icon at (40 dp: 105–140 px on today's screens); a few kilobytes each over the link. */
         const val PICTURE_PX = 128
-        const val PICTURE_QUALITY = 90
     }
 }

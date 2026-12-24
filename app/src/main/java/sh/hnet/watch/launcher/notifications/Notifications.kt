@@ -295,7 +295,7 @@ class Notifications(private val context: Context) {
         val ranking = service.currentRanking
         summaries = active.filter { it.notification.isGroupSummaryOf() }.associate { it.groupKey to it.key }
         _items.value = active
-            .filter { it.key !in canceled }
+            .filter { it.key !in canceled || it.stays }
             // The launcher's own notifications aren't listed (LOGIKA §15)
             .filter { it.packageName != context.packageName }
             .filter { !it.notification.isGroupSummaryOf() }
@@ -305,6 +305,10 @@ class Notifications(private val context: Context) {
                 if (ranked && r.importance <= NotificationManager.IMPORTANCE_MIN) null else toItem(sbn, r.takeIf { ranked })
             }
     }
+
+    /** The system doesn't let a listener take it away (`NotificationManagerService`): opened, it is still there (review). */
+    private val StatusBarNotification.stays: Boolean
+        get() = notification.flags and (Notification.FLAG_ONGOING_EVENT or Notification.FLAG_FOREGROUND_SERVICE) != 0
 
     private fun Notification.isGroupSummaryOf(): Boolean = flags and Notification.FLAG_GROUP_SUMMARY != 0
 
@@ -329,7 +333,6 @@ class Notifications(private val context: Context) {
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
         val big = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
-        // Who wrote each message, the user included; not the name the title already shows, as in a chat between two
         val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(n)
         // Who wrote each message, the user included; not the name the title already shows, as in a chat between two
         val posted = style?.messages.orEmpty()

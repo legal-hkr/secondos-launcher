@@ -181,14 +181,11 @@
                 <category android:name="android.intent.category.HOME" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
-            <!-- The crown's long press (SecondOS's overlay: config_longPressOnPowerBehavior = voice assist): the power menu -->
-            <intent-filter>
-                <action android:name="android.intent.action.VOICE_ASSIST" />
-                <category android:name="android.intent.category.DEFAULT" />
-            </intent-filter>
         </activity>
 
-        <!-- The power menu from Settings' System screen (Settings SPEC §9, change #7): the home with its own permission, so Home itself stays open to all -->
+        <!-- The power menu: the home under a name with its own permission, so Home itself stays open to all. From Settings'
+             System screen (Settings SPEC §9, change #7), and by the crown's long press, which the system itself sends
+             (SecondOS's overlay: config_longPressOnPowerBehavior = voice assist) -->
         <activity-alias
             android:name=".PowerMenu"
             android:exported="true"
@@ -196,6 +193,10 @@
             android:targetActivity=".HomeActivity">
             <intent-filter>
                 <action android:name="sh.hnet.watch.launcher.action.POWER_MENU" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VOICE_ASSIST" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity-alias>

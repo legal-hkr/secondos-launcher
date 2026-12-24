@@ -52,6 +52,9 @@ import sh.hnet.watch.launcher.system.setWallpaper
 
 private const val TAG = "FaceHost"
 
+/** Time a face's process may take to start and its control service to connect: what Android gives a service to start. */
+private const val BIND_MS = 20_000L
+
 /** Time the face's control service needs to note a pending instance (one binder call). */
 private const val PENDING_MS = 1500L
 
@@ -116,8 +119,8 @@ class FaceHost(
     private val _failed = MutableStateFlow<Set<FaceId.Live>>(emptySet())
 
     /**
-     * The faces that didn't start when they were last chosen, until they do or the launcher starts again: the phone
-     * marks them among the others (bridge LOGIKA-5 §8) – the watch's own list marks only the current one.
+     * The faces that didn't start when they were last chosen, until they are tried again or the launcher starts again:
+     * the phone marks them among the others (bridge LOGIKA-5 §8) – the watch's own list marks only the current one.
      */
     val failed: StateFlow<Set<FaceId.Live>> = _failed.asStateFlow()
 
@@ -152,7 +155,9 @@ class FaceHost(
 
     private val power = context.getSystemService(PowerManager::class.java)
     private var job: Job? = null
-    private var lastCrashAt = 0L
+
+    /** The face that crashed last, and when. */
+    private var lastCrash: Pair<FaceId.Live, Long>? = null
 
     /** The screen is always on and the watch asleep: the face is in its ambient look; also one connected only then. */
     private var ambient = false
@@ -224,6 +229,8 @@ class FaceHost(
                 _state.value = FaceState.Own
             }
             is FaceId.Live -> {
+                // Before the state: whoever waits for the choice to be taken reads both (review)
+                _failed.update { it - face }
                 _state.value = FaceState.Starting(face)
                 try {
                     connection = connect(face).also { connected ->
@@ -232,7 +239,6 @@ class FaceHost(
                         val now = ambient
                         toFace.trySend { connected.client.setWatchUiState(uiState(now)) }
                     }
-                    _failed.update { it - face }
                     _state.value = FaceState.Running(face)
                     Log.i(TAG, "Watch face hosted: ${face.component.flattenToShortString()}")
                 } catch (e: TimeoutCancellationException) {
@@ -251,7 +257,8 @@ class FaceHost(
 
     private suspend fun connect(face: FaceId.Live): Connection = coroutineScope {
         val component = face.component
-        val control = WatchFaceControlClient.createWatchFaceControlClient(context, component.packageName)
+        // The library waits for the service without end, also for one that Android has given up starting (review)
+        val control = withTimeout(BIND_MS) { WatchFaceControlClient.createWatchFaceControlClient(context, component.packageName) }
         try {
             val style = settings.faceStyle(face)
             Log.i(TAG, "Connecting with ${style?.userStyleMap?.size ?: "no"} stored style settings: ${component.flattenToShortString()}")
@@ -347,8 +354,8 @@ class FaceHost(
 
     private fun onCrash(face: FaceId.Live) {
         val now = SystemClock.elapsedRealtime()
-        val again = now - lastCrashAt < CRASH_WINDOW_MS
-        lastCrashAt = now
+        val again = lastCrash?.let { (crashed, at) -> crashed == face && now - at < CRASH_WINDOW_MS } == true
+        lastCrash = face to now
         job?.cancel()
         job = scope.launch {
             if (again) {

@@ -11,6 +11,7 @@ import androidx.wear.watchface.style.UserStyleSetting.ComplicationSlotsUserStyle
 import androidx.wear.watchface.style.UserStyleSetting.DoubleRangeUserStyleSetting
 import androidx.wear.watchface.style.UserStyleSetting.ListUserStyleSetting
 import androidx.wear.watchface.style.UserStyleSetting.LongRangeUserStyleSetting
+import sh.hnet.watch.launcher.settings.hex
 
 /**
  * A face's settings between the face's own library types and what [FacesProvider] gives the bridge (LOGIKA-5 §10):
@@ -191,8 +192,6 @@ internal object FaceStyles {
 
     /** What a kept style weighs: the bytes of its ids and its values. */
     fun keptSize(style: UserStyleData): Int = style.userStyleMap.entries.sumOf { (setting, value) -> setting.toByteArray().size + value.size }
-
-    private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it) }
 
     private fun unhex(text: String): ByteArray? {
         if (text.length % 2 != 0 || !text.all { it in '0'..'9' || it in 'a'..'f' }) return null

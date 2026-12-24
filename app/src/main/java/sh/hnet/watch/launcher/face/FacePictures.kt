@@ -15,9 +15,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import sh.hnet.watch.launcher.R
+import sh.hnet.watch.launcher.settings.PhonePicture
 import sh.hnet.watch.launcher.ui.fitted
-import java.io.ByteArrayOutputStream
-import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicReference
 
@@ -30,28 +29,26 @@ import java.util.concurrent.atomic.AtomicReference
  * tells that a face has another picture than before.
  */
 class FacePictures(private val context: Context, private val scope: CoroutineScope, private val host: FaceHost, private val changed: () -> Unit) {
-    private class Picture(val hash: String, val bytes: ByteArray)
-
     // Guarded by this object, which only the provider's threads take – a picture is made under it, and the main
     // thread must never wait for that (review)
     private var reading = -1
 
     /** Each face's own picture; null for a face that ships none. */
-    private val shipped = HashMap<ComponentName, Picture?>()
+    private val shipped = HashMap<ComponentName, PhonePicture?>()
 
     /** The running face as it last drew itself: written by the launcher's scope, read by the provider's threads, without a lock. */
-    private val drawn = AtomicReference<Pair<FaceId.Live, Picture>?>(null)
+    private val drawn = AtomicReference<Pair<FaceId.Live, PhonePicture>?>(null)
 
     /** The launcher's own face, in the language it was read in. */
-    private var own: Pair<Locale, Picture?>? = null
+    private var own: Pair<Locale, PhonePicture?>? = null
 
     /** The icons of a face's settings and options (bridge LOGIKA-5 §10), by a key of their own; of the settings they were last asked for (a face updated or started again says them anew). */
     private var iconsOf: Any? = null
-    private val icons = HashMap<String, Picture?>()
+    private val icons = HashMap<String, PhonePicture?>()
 
     /** The face drawn with options not applied – how an option would look –, the ones asked for last. */
-    private val previews = object : LinkedHashMap<String, Picture>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Picture>?) = size > PREVIEWS
+    private val previews = object : LinkedHashMap<String, PhonePicture>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, PhonePicture>?) = size > PREVIEWS
     }
 
     /** Follows the face host: the running face is drawn for each of its looks. */
@@ -70,7 +67,7 @@ class FacePictures(private val context: Context, private val scope: CoroutineSco
         repeat(ATTEMPTS) { attempt ->
             if (attempt > 0) delay(RETRY_MS)
             val bitmap = host.renderPreview() ?: return@repeat
-            val picture = withContext(Dispatchers.Default) { picture(bitmap).also { bitmap.recycle() } }
+            val picture = withContext(Dispatchers.Default) { PhonePicture.of(bitmap).also { bitmap.recycle() } }
             if (drawn.getAndSet(face to picture)?.second?.hash != picture.hash) changed()
             return
         }
@@ -111,7 +108,7 @@ class FacePictures(private val context: Context, private val scope: CoroutineSco
         if (key !in icons) {
             icons[key] = try {
                 // The icon is the face's own: a resource of its package, loaded as any app's icon is
-                icon.loadDrawable(context)?.fitted(ICON_PX)?.let { drawn -> picture(drawn).also { drawn.recycle() } }
+                icon.loadDrawable(context)?.fitted(ICON_PX)?.let { drawn -> PhonePicture.of(drawn).also { drawn.recycle() } }
             } catch (e: RuntimeException) {
                 null
             }
@@ -123,7 +120,7 @@ class FacePictures(private val context: Context, private val scope: CoroutineSco
     @Synchronized
     fun preview(bitmap: Bitmap): String {
         val small = bitmap.scale(PREVIEW_PX, PREVIEW_PX)
-        val picture = picture(small)
+        val picture = PhonePicture.of(small)
         // Both are this call's own: given back now, not when the collector comes round
         if (small !== bitmap) small.recycle()
         bitmap.recycle()
@@ -131,11 +128,11 @@ class FacePictures(private val context: Context, private val scope: CoroutineSco
         return picture.hash
     }
 
-    private fun own(): Picture? {
+    private fun own(): PhonePicture? {
         val locale = context.resources.configuration.locales[0]
         if (own?.first != locale) {
             own = locale to try {
-                context.getDrawable(R.drawable.face_own_preview)?.toBitmap()?.let(::picture)
+                context.getDrawable(R.drawable.face_own_preview)?.toBitmap()?.let(PhonePicture::of)
             } catch (e: RuntimeException) {
                 null
             }
@@ -143,7 +140,7 @@ class FacePictures(private val context: Context, private val scope: CoroutineSco
         return own?.second
     }
 
-    private fun shipped(face: FaceId.Live): Picture? {
+    private fun shipped(face: FaceId.Live): PhonePicture? {
         if (face.component !in shipped) {
             shipped[face.component] = try {
                 loadFacePreview(context, face)?.let { preview ->
@@ -151,7 +148,7 @@ class FacePictures(private val context: Context, private val scope: CoroutineSco
                     val screen = context.resources.displayMetrics.widthPixels
                     val size = if (preview.intrinsicWidth in 1 until screen) preview.intrinsicWidth else screen
                     val drawn = preview.fitted(size)
-                    picture(drawn).also { drawn.recycle() }
+                    PhonePicture.of(drawn).also { drawn.recycle() }
                 }
             } catch (e: RuntimeException) {
                 // A preview that can't be drawn: the face goes without
@@ -161,14 +158,7 @@ class FacePictures(private val context: Context, private val scope: CoroutineSco
         return shipped[face.component]
     }
 
-    private fun picture(bitmap: Bitmap): Picture {
-        val bytes = ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.WEBP_LOSSY, QUALITY, it) }.toByteArray()
-        return Picture(MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }, bytes)
-    }
-
     private companion object {
-        const val QUALITY = 90
-
         /** An option's icon as a phone shows it: as an app's icon in a list. */
         const val ICON_PX = 96
 

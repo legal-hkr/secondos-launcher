@@ -74,7 +74,7 @@ class HomeActivity : ComponentActivity() {
             }
         }
         // Started by the crown's long press or Settings' "Zasilanie"; not again when the activity is only recreated
-        if (savedInstanceState == null && intent?.action in POWER_MENU_ACTIONS) openPowerMenu()
+        if (savedInstanceState == null && intent?.isForPowerMenu == true) openPowerMenu()
         if (savedInstanceState == null && intent?.getBooleanExtra(EXTRA_UNLOCK, false) == true) gate.afterUnlock { }
         greet(intent)
         // Back on the face does nothing (the home must not finish); NavDisplay handles it above the face
@@ -136,7 +136,7 @@ class HomeActivity : ComponentActivity() {
         // The greeting is two seconds with nothing else: the crown's press (Home) waits it out
         if (welcome) return
         when {
-            intent.action in POWER_MENU_ACTIONS -> openPowerMenu()
+            intent.isForPowerMenu -> openPowerMenu()
             intent.getBooleanExtra(EXTRA_TO_FACE, false) -> toFace()
             intent.hasExtra(EXTRA_NOTIFICATION) -> openOverApp(intent)
             intent.hasExtra(EXTRA_CARD) -> {
@@ -279,20 +279,18 @@ class HomeActivity : ComponentActivity() {
         if (!(keepPlayback && cards.card == Card.Player)) lifecycleScope.launch { cards.toFace() }
     }
 
-    /** The power menu: the crown's long press arrives as the voice assistant (SecondOS's overlay, LOGIKA §18), Settings' "Zasilanie" as [ACTION_POWER_MENU]. */
+    /** The power menu: the crown's long press (LOGIKA §18) and Settings' "Zasilanie", both through [POWER_MENU]. */
     private fun openPowerMenu() {
         onlyPowerMenu = Settings.Secure.getInt(contentResolver, SettingKeys.USER_SETUP_COMPLETE, 0) == 0
         backStack.open(Route.PowerMenu)
     }
 
     companion object {
-        /** Intent.ACTION_VOICE_ASSIST (not in the public SDK): the crown's long press, LOGIKA §18 */
-        private const val ACTION_VOICE_ASSIST = "android.intent.action.VOICE_ASSIST"
+        /** The alias of this activity that opens the power menu, under a signature permission. */
+        private const val POWER_MENU = "sh.hnet.watch.launcher.PowerMenu"
 
-        /** The power menu for Settings' "Zasilanie" (Settings SPEC §9, change #7): the `.PowerMenu` alias, under a signature permission. */
-        private const val ACTION_POWER_MENU = "sh.hnet.watch.launcher.action.POWER_MENU"
-
-        private val POWER_MENU_ACTIONS = setOf(ACTION_VOICE_ASSIST, ACTION_POWER_MENU)
+        /** By the name it was started under, not by its action: any app may start the home, with any action (review). */
+        private val Intent.isForPowerMenu: Boolean get() = component?.className == POWER_MENU
 
         /** Show the face (waking after 30 s, SPEC §3.8). */
         const val EXTRA_TO_FACE = "sh.hnet.watch.launcher.extra.TO_FACE"
