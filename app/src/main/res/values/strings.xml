@@ -15,8 +15,16 @@
     <string name="msg_face_failed">Face not working</string>
 
     <!-- The tiles beside the face (tiles SPEC §9) -->
+    <string name="title_tiles">Tiles</string>
     <string name="tile_player">Player</string>
+    <string name="title_add_tile">Add tile</string>
+    <string name="label_available_count">Available: %d</string>
     <string name="button_try_again">Try again</string>
+    <string name="content_description_move_left">Move left</string>
+    <string name="content_description_move_right">Move right</string>
+    <string name="content_description_remove_tile">Remove tile</string>
+    <string name="content_description_edit_tiles">Edit tiles</string>
+    <string name="content_description_tile_position">%1$s, tile %2$d of %3$d</string>
     <string name="content_description_loading">Loading</string>
 
     <string name="content_description_charging">Charging (%s)</string>

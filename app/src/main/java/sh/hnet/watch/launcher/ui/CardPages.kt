@@ -4,6 +4,8 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -24,8 +26,15 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.wear.compose.foundation.GestureInclusion
 import androidx.wear.compose.foundation.hierarchicalFocusGroup
@@ -42,6 +51,7 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import sh.hnet.watch.launcher.R
 import sh.hnet.watch.launcher.cards.Card
 import sh.hnet.watch.launcher.cards.CardRow
 
@@ -123,13 +133,16 @@ class CardsState {
     var playerByItself by mutableStateOf(false)
         private set
 
+    /** The crown's press in the edit mode: its screens fade out over the face (tiles SPEC §7), which is in the row's place already. */
+    var closing by mutableStateOf(false)
+
     /** The player's card was put away by the watch, not by the user. */
     private var putAway = false
 
     /** To be shown as soon as there are cards again: asked for on a locked watch, which has none. */
     private var awaited: Card? = null
 
-    fun has(card: Card): Boolean = card in cards
+    fun index(card: Card): Int = cards.indexOf(card)
 
     fun at(page: Int): Card? = cards.getOrNull(CardRow.place(page - origin, cards.size) - 1)
 
@@ -144,8 +157,9 @@ class CardsState {
         put(shown)
     }
 
-    /** The face at once, as the panels go. */
+    /** The face at once, as the panels go. What waited for the cards does so no more: it is the face that was asked for last. */
     suspend fun toFace() {
+        awaited = null
         letGo()
         if (card == Card.Player) putAway = true
         passing = null
@@ -258,7 +272,7 @@ class CardsState {
  * [face]: what is seen of the face, under the row. [faceTouch]: its page in the row, which only takes the touch; told
  * whether it is the page shown. [card]: a card; told the same. The pager keeps a page ahead of the one shown, out of
  * sight: a card – with a single one there are two of it, one on either side of the face –, or without cards another
- * page of the face.
+ * page of the face. [onHold]: a card was held, wherever on it: the edit mode is asked for.
  */
 @Composable
 fun CardPages(
@@ -269,8 +283,13 @@ fun CardPages(
     face: @Composable () -> Unit,
     faceTouch: @Composable (here: Boolean) -> Unit,
     card: @Composable (card: Card, here: Boolean) -> Unit,
+    onHold: (Card) -> Unit,
+    /** What a card is called; empty: nothing yet. */
+    name: (Card) -> String,
 ) {
     val pages = cards.pages
+    val held by rememberUpdatedState(onHold)
+    val editing = stringResource(R.string.content_description_edit_tiles)
 
     // Asked at each touch's beginning. Not the pager's own switch (userScrollEnabled): turned off while a finger drags a
     // panel, it is on again only from the second touch after that
@@ -310,8 +329,17 @@ fun CardPages(
                     faceTouch(here)
                 } else {
                     val now = passing.takeIf { here }
+                    val holds by rememberUpdatedState(here && swipes && cards.settled)
+                    val description = stringResource(R.string.content_description_tile_position, name(shown), cards.index(shown) + 1, cards.count)
                     Box(
-                        Modifier.fillMaxSize().graphicsLayer {
+                        Modifier.fillMaxSize().onHold(enabled = { holds }) { held(shown) }.semantics {
+                            contentDescription = description
+                            isTraversalGroup = true
+                            onLongClick(editing) {
+                                if (holds) held(shown)
+                                holds
+                            }
+                        }.graphicsLayer {
                             val way = passed.value
                             when (now) {
                                 null -> Unit
@@ -365,6 +393,31 @@ private fun CardDots(cards: CardsState, modifier: Modifier = Modifier) {
     val place = cards.inRound
     val state = remember(count, place) { PagerState(place.roundToInt(), place - place.roundToInt()) { count } }
     Box(modifier.graphicsLayer { this.alpha = alpha.value }) { HorizontalPageIndicator(state) }
+}
+
+/**
+ * A finger held in one place, wherever: seen before what is under it, which hears nothing more of that finger then – a
+ * button is let go of without a click, a tile's own view too. A finger that moves is somebody else's.
+ */
+private fun Modifier.onHold(enabled: () -> Boolean, held: () -> Unit): Modifier = pointerInput(Unit) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        if (!enabled()) return@awaitEachGesture
+        // Let go or moved before the time is up: whether it is a tap or a turn, not a hold
+        val other = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+            while (true) {
+                val changes = awaitPointerEvent(PointerEventPass.Initial).changes
+                val finger = changes.firstOrNull { it.id == down.id }
+                if (finger == null || !finger.pressed || changes.size > 1 || (finger.position - down.position).getDistance() > viewConfiguration.touchSlop) break
+            }
+        }
+        if (other != null || !enabled()) return@awaitEachGesture
+        held()
+        do {
+            val event = awaitPointerEvent(PointerEventPass.Initial)
+            event.changes.forEach { it.consume() }
+        } while (event.changes.any { it.pressed })
+    }
 }
 
 /** How long the indicator stays once a card rests: as long as Wear's scaffolds keep theirs. */

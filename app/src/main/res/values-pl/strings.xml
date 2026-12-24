@@ -15,8 +15,16 @@
     <string name="msg_face_failed">Tarcza nie działa</string>
 
     <!-- The tiles beside the face (tiles SPEC §9): never "karty", which on a watch make one think of payment cards -->
+    <string name="title_tiles">Kafelki</string>
     <string name="tile_player">Odtwarzacz</string>
+    <string name="title_add_tile">Dodaj kafelek</string>
+    <string name="label_available_count">Dostępne: %d</string>
     <string name="button_try_again">Spróbuj ponownie</string>
+    <string name="content_description_move_left">Przesuń w lewo</string>
+    <string name="content_description_move_right">Przesuń w prawo</string>
+    <string name="content_description_remove_tile">Usuń kafelek</string>
+    <string name="content_description_edit_tiles">Edytuj kafelki</string>
+    <string name="content_description_tile_position">%1$s, kafelek %2$d z %3$d</string>
     <string name="content_description_loading">Wczytywanie</string>
 
     <string name="content_description_charging">Ładowanie (%s)</string>

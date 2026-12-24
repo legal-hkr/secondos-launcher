@@ -12,6 +12,11 @@ sealed interface Card {
         override val key get() = "player"
     }
 
+    /** The edit mode's page after the last card, which adds one. Never kept, nothing to choose, and never beside the face (owner, 24 Dec 2026). */
+    data object Add : Card {
+        override val key get() = "add"
+    }
+
     /** An app's: a tile of Wear's, given by the app's service [component] ([WearTile]). */
     data class Tile(val component: ComponentName) : Card {
         override val key: String get() = component.flattenToString()

@@ -77,8 +77,9 @@ class HomeActivity : ComponentActivity() {
         lifecycleScope.launch {
             // The face draws only while it can be seen: the face itself, or the screen right above it, which
             // Back reveals it under while swiping (SPEC §3.2.1). Deeper screens are opaque all the way down, and so is a
-            // card in the face's place: a live face takes most of a processor's core for nothing under it.
-            snapshotFlow { backStack.size <= 2 && cards.faceSeen }.collect { showWallpaper ->
+            // card in the face's place: a live face takes most of a processor's core for nothing under it. The edit mode
+            // that fades out does it over the face, however many screens it has.
+            snapshotFlow { (backStack.size <= 2 || cards.closing) && cards.faceSeen }.collect { showWallpaper ->
                 if (showWallpaper) {
                     window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
                 } else {
@@ -126,6 +127,16 @@ class HomeActivity : ComponentActivity() {
             intent.action in POWER_MENU_ACTIONS -> openPowerMenu()
             intent.getBooleanExtra(EXTRA_TO_FACE, false) -> toFace()
             intent.hasExtra(EXTRA_NOTIFICATION) -> openOverApp(intent)
+            intent.hasExtra(EXTRA_CARD) -> {
+                overTask = null
+                panels.dismiss()
+                backStack.retainAll(listOf(Route.Face))
+                // Locked meanwhile: unlocking opens nothing by itself
+                if (app.lock.status.value.locked) return
+                val card = app.cards.value.firstOrNull { it.key == intent.getStringExtra(EXTRA_CARD) } ?: return
+                if (card != Card.Player) app.playback.dismissStart()
+                lifecycleScope.launch { cards.show(card) }
+            }
             greet(intent) -> toFace()
             // A button with an app on a locked watch: only the PIN, then the face (owner, 17 Dec 2026)
             intent.getBooleanExtra(EXTRA_UNLOCK, false) -> {
@@ -143,6 +154,10 @@ class HomeActivity : ComponentActivity() {
                 // itself again before the next start
                 if (alreadyHere && (Route.Playback in backStack || cards.card == Card.Player)) app.playback.dismissStart()
                 when {
+                    alreadyHere && Route.Tiles in backStack -> {
+                        cards.closing = true
+                        lifecycleScope.launch { cards.toFace() }
+                    }
                     !alreadyHere || backStack.size > 1 || panels.panel != null -> toFace()
                     cards.card != null -> lifecycleScope.launch { cards.leave() }
                     else -> openApps()
@@ -234,6 +249,7 @@ class HomeActivity : ComponentActivity() {
     private fun toFace(keepPlayback: Boolean = false) {
         overTask = null
         panels.dismiss()
+        cards.closing = false
         backStack.retainAll { it == Route.Face || keepPlayback && it == Route.Playback }
         if (!(keepPlayback && cards.card == Card.Player)) lifecycleScope.launch { cards.toFace() }
     }
@@ -261,6 +277,9 @@ class HomeActivity : ComponentActivity() {
 
         /** With [EXTRA_NOTIFICATION]: the task of the app it was previewed over. */
         const val EXTRA_OVER_TASK = "sh.hnet.watch.launcher.extra.OVER_TASK"
+
+        /** Show the card with this key ([Card.key]): one tapped in the edit mode that Settings opened ([OptionsActivity]). */
+        const val EXTRA_CARD = "sh.hnet.watch.launcher.extra.CARD"
 
         private const val KEY_GREETED = "greeted"
 

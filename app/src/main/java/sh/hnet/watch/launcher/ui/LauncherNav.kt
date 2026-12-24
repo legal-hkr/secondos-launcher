@@ -14,6 +14,7 @@ import android.graphics.Bitmap
 import android.os.SystemClock
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -29,6 +30,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateList
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -80,6 +82,10 @@ sealed interface Route {
     /** Replying with the action at [action] of the notification [key], the one named [title]. */
     data class Reply(val key: String, val action: Int, val title: String) : Route
     data object Playback : Route
+
+    /** Choosing and ordering the cards beside the face, and the list of those to add (tiles SPEC §4). */
+    data object Tiles : Route
+    data object AddTile : Route
 }
 
 /** How long the charging ring shows (SPEC §3.2.4). */
@@ -204,9 +210,11 @@ fun LauncherNav(
     val dismissedStart by app.playback.dismissedStart.collectAsState()
     val optionValues by app.optionValues.collectAsState()
     val homeFront by app.homeFront.collectAsState()
-    val autoShowBlocked = lock.locked || overApp || backStack.any { it is Route.PowerMenu || it is Route.Reply || it is Route.Flashlight || it is Route.Picker || it is Route.AllFaces } ||
-        // There already, or being turned away from; and without the row nobody knows yet whether the player is in it
-        cards.onPlayer || cards.card == Card.Player || cards.count == 0
+    val offered by app.cardChoice.offered.collectAsState()
+    val chosen by app.cards.collectAsState()
+    val autoShowBlocked = lock.locked || overApp || backStack.any { it is Route.PowerMenu || it is Route.Reply || it is Route.Flashlight || it is Route.Picker || it is Route.AllFaces || it is Route.Tiles || it is Route.AddTile } ||
+        // There already, or being turned away from; and before the row has the chosen cards nobody knows whether the player is in it
+        cards.onPlayer || cards.card == Card.Player || offered.isEmpty() || cards.count != chosen.size
     val autoShowNow = app.playbackTakesFace(startedAt, dismissedStart, optionValues, playingShown != null) && screenOn && !ambient && homeFront && !autoShowBlocked
     LaunchedEffect(autoShowNow, Route.Playback in backStack) {
         // Asked again: the card may have been left a moment ago, which this composition doesn't know yet
@@ -232,8 +240,17 @@ fun LauncherNav(
     val rowSeen = backStack.size == 1 && homeFront && screenOn && !ambient
     LaunchedEffect(beside, rowSeen) { if (rowSeen) beside.forEach { if (it is Card.Tile) app.tiles.of(it.component).ahead() } }
 
-    val offered by app.cardChoice.offered.collectAsState()
+    // The edit mode (tiles SPEC §4)
     val cardInfos = remember(offered) { offered.associateBy(CardInfo::card) }
+    val edit = remember { TilesEdit(app.cardChoice) }
+    val closing = remember(cards.closing) { Animatable(1f) }
+    val fades = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+    LaunchedEffect(cards.closing) {
+        if (!cards.closing) return@LaunchedEffect
+        if (!reducedMotion) closing.animateTo(0f, fades)
+        backStack.retainAll(listOf(Route.Face))
+        cards.closing = false
+    }
 
     // An action of a phone notification: waiting for the phone's answer, then what it said ([BridgeContract]'s results)
     var phoneActionRunning by remember { mutableStateOf(false) }
@@ -329,17 +346,14 @@ fun LauncherNav(
                         onWorkout = workout?.let { open -> { if (!app.notifications.send(open)) cantOpen = true } },
                         // Only the PIN, then the face as it was (owner, 17 Dec 2026)
                         onLockedTap = { gate.afterUnlock { } },
-                        // The PIN, then the card the swipe led to (owner's D189)
+                        // The PIN, then the card the swipe led to (owner's D189); without cards it leads nowhere
                         onLockedSwipe = { next ->
-                            gate.afterUnlock {
-                                val row = app.cards.value
-                                val led = if (next) row.firstOrNull() else row.lastOrNull()
-                                if (led != null) {
-                                    // It is what was asked for: a player that would come up by itself now doesn't take its place
-                                    if (led != Card.Player) app.playback.dismissStart()
-                                    app.lock.refresh()
-                                    scope.launch { cards.show(led) }
-                                }
+                            val led = if (next) chosen.firstOrNull() else chosen.lastOrNull()
+                            if (led != null) gate.afterUnlock {
+                                // It is what was asked for: a player that would come up by itself now doesn't take its place
+                                if (led != Card.Player) app.playback.dismissStart()
+                                app.lock.refresh()
+                                scope.launch { cards.show(led) }
                             }
                         },
                         onSlotTap = { x, y ->
@@ -402,8 +416,16 @@ fun LauncherNav(
                             }
                         }
                         is Card.Tile -> TileCard(app.tiles.of(card.component), cardInfos[card], looked = here && cards.card == card && rowSeen, still = reducedMotion)
+                        // Only in the edit mode
+                        Card.Add -> Unit
                     }
                 },
+                onHold = { card ->
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    edit.open(card)
+                    backStack.add(Route.Tiles)
+                },
+                name = { cardInfos[it]?.name.orEmpty() },
             )
 
             // Quick settings from the top, notifications from the bottom, following the finger (LOGIKA §12)
@@ -476,7 +498,47 @@ fun LauncherNav(
                 }
             }
 
-            if (backStack.size > 1) NavDisplay(
+            // The edit mode lies under the navigation too, as the panels do: it begins with the tile that was held, as
+            // large as the screen, and Wear's navigation has every screen come from black
+            val top = backStack.last()
+            // With battery saver nothing in it grows: the whole of it fades in over the tile, and out over the next one
+            val fadesOut = Modifier.graphicsLayer { alpha = closing.value * if (reducedMotion) 1f - edit.grown.value.coerceIn(0f, 1f) else 1f }
+            BackHandler(enabled = top == Route.Tiles) { backStack.remove(Route.Tiles) }
+            if (Route.Tiles in backStack) {
+                SwipeToDismissBox(
+                    onDismissed = { backStack.remove(Route.Tiles) },
+                    modifier = fadesOut.hierarchicalFocusGroup(active = top == Route.Tiles),
+                    userSwipeEnabled = top == Route.Tiles,
+                ) { isBackground ->
+                    if (isBackground) return@SwipeToDismissBox
+                    TilesScreen(
+                        app = app,
+                        edit = edit,
+                        still = reducedMotion,
+                        onReady = {
+                            // Under this screen the face again: Back leads there. A player left for it was left by the user
+                            if (cards.card == Card.Player) app.playback.dismissStart()
+                            scope.launch { cards.toFace() }
+                        },
+                        onOpen = { card ->
+                            // The crown pressed while the tile grew, or the watch locked: the face it is
+                            if (!cards.closing && backStack.lastOrNull() == Route.Tiles) scope.launch {
+                                // As after the PIN: what was asked for stays in front
+                                if (card != Card.Player) app.playback.dismissStart()
+                                cards.show(card)
+                                // Drawn under this screen before it goes
+                                repeat(2) { withFrameNanos { } }
+                                if (reducedMotion) edit.grown.animateTo(1f, fades)
+                                if (backStack.lastOrNull() == Route.Tiles) backStack.retainAll(listOf(Route.Face))
+                            }
+                        },
+                        onAdd = { if (backStack.lastOrNull() == Route.Tiles) backStack.add(Route.AddTile) },
+                    )
+                }
+            }
+
+            if (backStack.size > 1 && top != Route.Tiles) NavDisplay(
+                modifier = fadesOut,
                 backStack = backStack,
                 onBack = {
                     // Left by the user: the playback screen doesn't show by itself again before the next start
@@ -643,6 +705,17 @@ fun LauncherNav(
                             PlaybackScreen(info, app.playback, phoneAway = away, controlsEnabled = !ended && !(away && info.fromPhone), shown = screenOn, dimmed = ambientNow.takeIf { ambient })
                         }
                     }
+                    // As the face, it lies below the NavDisplay
+                    entry<Route.Tiles> { Box(Modifier.fillMaxSize()) }
+                    entry<Route.AddTile> {
+                        AddTileScreen(offered.filter { it.card !in chosen }) { card ->
+                            // Only while this screen is the one shown: a second tap as it leaves would add another
+                            if (backStack.lastOrNull() != Route.AddTile) return@AddTileScreen
+                            haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                            edit.add(card, reducedMotion)
+                            backStack.remove(Route.AddTile)
+                        }
+                    }
                     entry<Route.NotificationGroup> { route ->
                         val group = items.filter { it.groupKey == route.groupKey }
                         if (group.isEmpty()) {
@@ -655,7 +728,6 @@ fun LauncherNav(
             )
             // A new notification over the launcher's screens – over another app it has a window of its own (Peeks) –,
             // unless this screen isn't to be covered, or shows that notification already
-            val top = backStack.last()
             val peekFits = !top.uncovered && !(backStack.size == 1 && panels.panel == Panel.NOTIFICATIONS) && peek.let { new ->
                 new == null || !(top is Route.Notification && top.key == new.key) && !(top is Route.NotificationGroup && top.groupKey == new.groupKey)
             }
