@@ -34,6 +34,7 @@ import sh.hnet.watch.launcher.ambient.AmbientDisplay
 import sh.hnet.watch.launcher.ambient.Stays
 import sh.hnet.watch.launcher.apps.AppRepository
 import sh.hnet.watch.launcher.cards.Card
+import sh.hnet.watch.launcher.cards.CardChoice
 import sh.hnet.watch.launcher.cards.WearTiles
 import sh.hnet.watch.launcher.device.ButtonPosition
 import sh.hnet.watch.launcher.device.DeviceProfile
@@ -140,10 +141,12 @@ class LauncherApplication : Application() {
     /** Each button's app (LOGIKA §22), known once the storage is unlocked; until then the buttons do nothing. */
     val buttons: StateFlow<Map<ButtonPosition, ComponentName>> = _buttons.asStateFlow()
 
-    private val _cards = MutableStateFlow<List<Card>>(emptyList())
+    /** Which cards stand beside the face. */
+    lateinit var cardChoice: CardChoice
+        private set
 
-    /** The cards beside the face, in their order; none until the watch is unlocked. */
-    val cards: StateFlow<List<Card>> = _cards.asStateFlow()
+    /** What stands beside the face, in its order. */
+    val cards: StateFlow<List<Card>> get() = cardChoice.cards
 
     /** The activity in front when the screen went off. */
     private var topAtSleep: ComponentName? = null
@@ -240,7 +243,8 @@ class LauncherApplication : Application() {
         notifications = Notifications(this)
         phone = PhoneConnection(this, scope).also { it.start() }
         playback = Playback(this)
-        tiles = WearTiles(this, scope)
+        tiles = WearTiles(this, scope, profile)
+        cardChoice = CardChoice(this, settings, tiles, scope)
         power = PowerActions(this)
         lock = LockState(this).also { it.start() }
         wrist = Wrist(this).also { it.start() }
@@ -392,11 +396,7 @@ class LauncherApplication : Application() {
         }
         touch.follow(options.values.map { it.getValue(LauncherOption.TAP_TO_WAKE) }, wake.screenOn)
         scope.launch { settings.buttons.collect { _buttons.value = it } }
-        // The cards: Zdrowie's day and the player (choosing and ordering them comes with its design, LOGIKA §41)
-        scope.launch {
-            val health = ComponentName.unflattenFromString(getString(R.string.config_healthTile))
-            apps.apps.collect { _cards.value = listOfNotNull(health?.takeIf(tiles::offered)?.let(Card::Tile), Card.Player) }
-        }
+        scope.launch { cardChoice.follow(apps.readings) }
         // The faces as the phone has them (FacesProvider): which is on the watch and how it fares, which the picker
         // shows, and – from the pictures themselves – how the running one looks
         if (facePictures == null) {

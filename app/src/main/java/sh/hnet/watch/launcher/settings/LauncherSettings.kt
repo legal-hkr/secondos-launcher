@@ -25,6 +25,9 @@ private val VISIBLE_FACES = stringSetPreferencesKey("visible_faces")
 /** Faces hidden from the picker, on a watch without a profile (every face shows by default, new ones too). */
 private val HIDDEN_FACES = stringSetPreferencesKey("hidden_faces")
 
+/** The cards beside the face in their order, a key a line (CardOrder); absent – nobody has changed them. */
+private val CARDS = stringPreferencesKey("cards")
+
 private const val STYLE_PREFIX = "face_style:"
 
 private fun styleKey(face: FaceId.Live) = stringPreferencesKey(STYLE_PREFIX + face.encode())
@@ -66,6 +69,13 @@ class LauncherSettings(private val context: Context, private val profile: Device
         }
         // The bridge follows the change, from the watch or from the phone (as the options' own, LauncherOptions.set)
         context.contentResolver.notifyChange(optionsUri, null)
+    }
+
+    /** The cards beside the face, by their keys, as they were last chosen; null before the first change. */
+    suspend fun cards(): List<String>? = context.dataStore.data.first()[CARDS]?.lines()?.filter { it.isNotEmpty() }
+
+    suspend fun setCards(keys: List<String>) {
+        context.dataStore.edit { it[CARDS] = keys.joinToString("\n") }
     }
 
     suspend fun setCurrentFace(face: FaceId) {

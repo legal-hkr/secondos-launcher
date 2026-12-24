@@ -14,6 +14,9 @@
     <string name="label_face_not_working">Nie działa</string>
     <string name="msg_face_failed">Tarcza nie działa</string>
 
+    <!-- The tiles beside the face (tiles SPEC §9): never "karty", which on a watch make one think of payment cards -->
+    <string name="tile_player">Odtwarzacz</string>
+
     <string name="content_description_charging">Ładowanie (%s)</string>
     <string name="content_description_battery_low">Niski poziom baterii</string>
     <string name="content_description_airplane">Tryb samolotowy</string>
