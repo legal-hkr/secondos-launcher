@@ -45,6 +45,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.input.rotary.onRotaryScrollEvent
 import androidx.compose.ui.layout.ContentScale
@@ -150,7 +151,7 @@ fun PlaybackScreen(info: PlaybackInfo, playback: Playback, phoneAway: Boolean, c
             .focusRequester(focus)
             .focusable(),
     ) {
-        Cover(info)
+        Cover(info, Modifier.blackRim())
         ScreenScaffold(timeText = { TimeText() }) {
             Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                 // The lines of text keep clear of the round edge; the controls take the screen's width, which they need
@@ -206,6 +207,13 @@ private fun Cover(info: PlaybackInfo, modifier: Modifier = Modifier) {
     val cover = info.cover ?: return
     val image = remember(cover) { BitmapPainter(cover.asImageBitmap()) }
     Image(CardDefaults.containerPainter(image = image, contentScale = ContentScale.Crop), contentDescription = null, modifier = modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
+}
+
+/** The cover's edge, left black: the progress arc is as smooth as its edge is thin, and a bright cover shone through it there (owner, 24 Dec 2026). */
+private fun Modifier.blackRim(): Modifier = drawWithContent {
+    drawContent()
+    // Half of the line lies outside the circle
+    drawCircle(Color.Black, style = Stroke(COVER_RIM.toPx() * 2))
 }
 
 /** Where it comes from: with a cover the phone's mark, without one the app's own icon, when there is one, and the app's name. */
@@ -391,6 +399,8 @@ private val TEXT_MARGIN = 28.dp
 /** A notch's worth of the crown's turn, as the brightness screen's. */
 private const val ROTARY_STEP_PX = 48f
 private const val VOLUME_SHOWN_MS = 2_000L
+
+private val COVER_RIM = 1.dp
 
 // Wear measures angles from three o'clock: 28° and 332° from the top
 private const val PROGRESS_START = 270f + 28f
