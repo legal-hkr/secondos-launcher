@@ -30,7 +30,7 @@ import sh.hnet.watch.launcher.R
 import sh.hnet.watch.launcher.apps.AppEntry
 import sh.hnet.watch.launcher.device.ButtonPosition
 
-/** What the options screen shows: each button's app (null – "Brak"), the visible faces, how many tiles are beside the face, the two ways to wake, the playback screen appearing by itself. */
+/** What the options screen shows: the visible faces, how many tiles are beside the face, each button's app (null – "Brak"), the two ways to wake, the playback screen appearing by itself. */
 class OptionsState(
     val buttons: Map<ButtonPosition, AppEntry?>,
     val visibleFaces: Int,
@@ -41,7 +41,7 @@ class OptionsState(
 )
 
 /**
- * The launcher's options (SPEC §3.9, board 18; watch-link handoff W10): the buttons, the faces, the tiles, waking by the wrist and
+ * The launcher's options (SPEC §3.9, board 18; watch-link handoff W10): the faces, the tiles, the buttons, waking by the wrist and
  * by a touch, the playback screen appearing by itself. Opened from Settings' "Ekran główny" (LOGIKA §21). The screen timeout is in Settings' Display.
  */
 @Composable
@@ -65,16 +65,6 @@ fun OptionsScreen(
                         Text(stringResource(R.string.app_name))
                     }
                 }
-                items(ButtonPosition.entries.toList(), key = { it.name }) { position ->
-                    Button(
-                        onClick = { onButton(position) },
-                        modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
-                        transformation = SurfaceTransformation(spec),
-                        colors = ButtonDefaults.filledTonalButtonColors(),
-                        secondaryLabel = { Text(state.buttons[position]?.label ?: none, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        label = { Text(stringResource(buttonTitle(position)), maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                    )
-                }
                 item {
                     Button(
                         onClick = onFaces,
@@ -93,6 +83,16 @@ fun OptionsScreen(
                         colors = ButtonDefaults.filledTonalButtonColors(),
                         secondaryLabel = { Text(if (state.tiles == 0) none else stringResource(R.string.label_visible_count, state.tiles), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         label = { Text(stringResource(R.string.title_tiles)) },
+                    )
+                }
+                items(ButtonPosition.entries.toList(), key = { it.name }) { position ->
+                    Button(
+                        onClick = { onButton(position) },
+                        modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                        transformation = SurfaceTransformation(spec),
+                        colors = ButtonDefaults.filledTonalButtonColors(),
+                        secondaryLabel = { Text(state.buttons[position]?.label ?: none, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        label = { Text(stringResource(buttonTitle(position)), maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     )
                 }
                 item {
