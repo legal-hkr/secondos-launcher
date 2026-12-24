@@ -14,6 +14,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,6 +36,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -46,9 +48,11 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
@@ -56,6 +60,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.wear.compose.foundation.CurvedLayout
@@ -93,7 +98,8 @@ private val AMBIENT_OUTLINE = 1.5.dp
 
 /**
  * The root: the face host (SPEC §3.2). A live face draws in the wallpaper layer under this transparent screen; the
- * own face and the failed state draw here. Long press opens the picker, a tap goes to the face.
+ * own face and the failed state draw here. Only what is seen: it stands still under the row of cards, and [FaceTouch] is
+ * the row's page over it.
  */
 @Composable
 fun FaceScreen(
@@ -101,11 +107,6 @@ fun FaceScreen(
     status: WatchStatus,
     marksBand: MarksBand,
     chargingRingVisible: Boolean,
-    /** The face is on top (no screen over it): it takes taps and long presses. */
-    interactive: Boolean,
-    /** No screen above the face: a drag on it opens a panel. Not keyed on the panel itself, so the drag that
-     *  opens one goes on following the finger (the panel appears above it mid-gesture). */
-    dragEnabled: Boolean,
     /**
      * The watch is asleep with its screen always on (AmbientDisplay.active): the face alone, in its ambient look –
      * the own face in its own ([ambientNow] is its minute), nothing of the launcher's over a face that draws itself.
@@ -116,7 +117,67 @@ fun FaceScreen(
     unread: Boolean,
     /** The watch is locked: the lock mark first (Settings SPEC §9 #8). */
     locked: Boolean,
-    /** Something is playing: the playback mark, which opens the playback screen (watch link SPEC §4.4). */
+    /** A workout is under way: its mark. */
+    workout: Boolean,
+    /** Something is playing: the playback mark (watch link SPEC §4.4). */
+    playing: Boolean,
+) {
+    if (ambient) {
+        // A face that runs draws itself, as the wallpaper; without one the launcher's own is the face
+        if (state !is FaceState.Running) OwnFaceAmbient(ambientNow, status)
+        return
+    }
+    // A screen reader finds it on the page it is touched on
+    Box(Modifier.clearAndSetSemantics { }) { FaceAwake(state, status, marksBand, unread, locked, workout, playing) }
+    ChargingRing(chargingRingVisible, status.batteryLevel)
+}
+
+/** The face awake, as it is seen and as it is touched: the launcher's own where none runs, and the marks. */
+@Composable
+private fun FaceAwake(
+    state: FaceState,
+    status: WatchStatus,
+    marksBand: MarksBand,
+    unread: Boolean,
+    locked: Boolean,
+    workout: Boolean,
+    playing: Boolean,
+    onWorkout: (() -> Unit)? = null,
+    onPlayback: (() -> Unit)? = null,
+) {
+    when (state) {
+        is FaceState.Running -> Unit
+        is FaceState.Starting -> Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
+        FaceState.Own -> OwnFace(status)
+        is FaceState.Failed -> {
+            OwnFace(status)
+            if (state.noteVisible) FailedNote()
+        }
+    }
+    // A running face says where it has room for them
+    val band = if (state is FaceState.Running) marksBand else MarksBand.TOP
+    StatusMarks(status, locked, workout, playing, band, onWorkout, onPlayback)
+    if (unread) UnreadDot(if (band == MarksBand.TOP) MarksBand.BOTTOM else MarksBand.TOP)
+}
+
+/**
+ * The face's page in the row of cards: nothing to see, but everything there is to touch, and what a screen reader reads.
+ * A long press opens the picker, a tap goes to the face.
+ */
+@Composable
+fun FaceTouch(
+    state: FaceState,
+    status: WatchStatus,
+    marksBand: MarksBand,
+    /** The face is on top (no screen over it): it takes taps and long presses. */
+    interactive: Boolean,
+    /** No screen above the face: a drag on it opens a panel. Not keyed on the panel itself, so the drag that
+     *  opens one goes on following the finger (the panel appears above it mid-gesture). */
+    dragEnabled: Boolean,
+    ambient: Boolean,
+    unread: Boolean,
+    locked: Boolean,
+    /** Something is playing: its mark opens the player (watch link SPEC §4.4). */
     playing: Boolean,
     onPlayback: () -> Unit,
     /** Opens the workout under way: its mark; null while there is none. */
@@ -124,6 +185,11 @@ fun FaceScreen(
     onLongPress: () -> Unit,
     /** A tap on a watch that needs the PIN: it asks for the PIN instead of reaching the face (owner, 17 Dec 2026). */
     onLockedTap: () -> Unit,
+    /**
+     * A swipe to the side there, towards the next card or the one before the face: nothing moves on a locked watch, the
+     * PIN is asked for at once (owner's D189).
+     */
+    onLockedSwipe: (next: Boolean) -> Unit,
     /** A tap at a point of the face: true when it was on a slot the host gives data to and the host has answered it; the face doesn't get it then. */
     onSlotTap: (x: Int, y: Int) -> Boolean,
     /** A vertical drag starts on the face: down opens quick settings, up notifications (SPEC §3.1). */
@@ -140,6 +206,8 @@ fun FaceScreen(
     val currentDrag by rememberUpdatedState(onDrag)
     val currentDragEnd by rememberUpdatedState(onDragEnd)
     val currentSlotTap by rememberUpdatedState(onSlotTap)
+    val currentLockedSwipe by rememberUpdatedState(onLockedSwipe)
+    val layoutDirection = LocalLayoutDirection.current
     val wallpaperManager = WallpaperManager.getInstance(LocalContext.current)
     Box(
         Modifier
@@ -162,6 +230,8 @@ fun FaceScreen(
                         },
                     ) { change, dy ->
                         change.consume()
+                        // Exactly at the touch slop: no way to either side yet
+                        if (dy == 0f) return@detectVerticalDragGestures
                         if (!started) {
                             started = true
                             currentDragStart(dy > 0)
@@ -171,6 +241,18 @@ fun FaceScreen(
                 } finally {
                     // Cancelled from outside (the key changed): the panel settles rather than stays half-open
                     if (started) currentDragEnd()
+                }
+            }
+            .pointerInput(interactive, locked, layoutDirection) {
+                if (!interactive || !locked) return@pointerInput
+                var asked = false
+                detectHorizontalDragGestures(onDragStart = { asked = false }) { change, dx ->
+                    change.consume()
+                    // Exactly at the touch slop there is no direction yet
+                    if (!asked && dx != 0f) {
+                        asked = true
+                        currentLockedSwipe(if (layoutDirection == LayoutDirection.Rtl) dx > 0 else dx < 0)
+                    }
                 }
             }
             .pointerInput(interactive, locked) {
@@ -194,25 +276,13 @@ fun FaceScreen(
                 )
             },
     ) {
-        if (ambient) {
-            // A face that runs draws itself, as the wallpaper; without one the launcher's own is the face
-            if (state !is FaceState.Running) OwnFaceAmbient(ambientNow, status)
-        } else {
-            when (state) {
-                is FaceState.Running -> Unit
-                is FaceState.Starting -> Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
-                FaceState.Own -> OwnFace(status)
-                is FaceState.Failed -> {
-                    OwnFace(status)
-                    if (state.noteVisible) FailedNote()
-                }
-            }
-            val band = if (state is FaceState.Running) marksBand else MarksBand.TOP
+        if (!ambient) {
             // On a locked watch a tap anywhere asks for the PIN: the mark is only a mark there
             val open = interactive && !locked
-            StatusMarks(status, locked, onWorkout != null, playing, band, onWorkout.takeIf { open }, onPlayback.takeIf { open })
-            if (unread) UnreadDot(if (band == MarksBand.TOP) MarksBand.BOTTOM else MarksBand.TOP)
-            ChargingRing(chargingRingVisible, status.batteryLevel)
+            // Laid out as what is seen (FaceScreen), and not drawn once more
+            Box(Modifier.drawWithContent { }) {
+                FaceAwake(state, status, marksBand, unread, locked, onWorkout != null, playing, onWorkout.takeIf { open }, onPlayback.takeIf { open })
+            }
         }
     }
 }

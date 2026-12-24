@@ -18,11 +18,15 @@ import androidx.core.content.edit
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import sh.hnet.watch.launcher.ambient.Stays
+import sh.hnet.watch.launcher.cards.Card
 import sh.hnet.watch.launcher.device.WakeTarget
 import sh.hnet.watch.launcher.lock.UnlockGate
 import sh.hnet.watch.launcher.system.SettingKeys
+import sh.hnet.watch.launcher.ui.CardsState
 import sh.hnet.watch.launcher.ui.Greeting
 import sh.hnet.watch.launcher.ui.LauncherNav
 import sh.hnet.watch.launcher.ui.LauncherTheme
@@ -33,6 +37,7 @@ import sh.hnet.watch.launcher.ui.Route
 class HomeActivity : ComponentActivity() {
     private val backStack = mutableStateListOf<Route>(Route.Face)
     private val panels = PanelState()
+    private val cards = CardsState()
 
     // Opened for the power menu while the first run isn't over (Settings' first run is the home screen then): nothing but the menu, and gone with it
     private var onlyPowerMenu = false
@@ -55,6 +60,7 @@ class HomeActivity : ComponentActivity() {
                 LauncherNav(
                     backStack = backStack,
                     panels = panels,
+                    cards = cards,
                     gate = gate,
                     overApp = overTask != null,
                     onBackToApp = ::backToApp,
@@ -70,8 +76,9 @@ class HomeActivity : ComponentActivity() {
         onBackPressedDispatcher.addCallback(this) {}
         lifecycleScope.launch {
             // The face draws only while it can be seen: the face itself, or the screen right above it, which
-            // Back reveals it under while swiping (SPEC §3.2.1). Deeper screens are opaque all the way down.
-            snapshotFlow { backStack.size <= 2 }.collect { showWallpaper ->
+            // Back reveals it under while swiping (SPEC §3.2.1). Deeper screens are opaque all the way down, and so is a
+            // card in the face's place: a live face takes most of a processor's core for nothing under it.
+            snapshotFlow { backStack.size <= 2 && cards.faceSeen }.collect { showWallpaper ->
                 if (showWallpaper) {
                     window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
                 } else {
@@ -88,16 +95,25 @@ class HomeActivity : ComponentActivity() {
                 when {
                     welcome || panels.panel != null -> null
                     backStack.lastOrNull() == Route.Playback -> Stays.PLAYBACK
-                    backStack.singleOrNull() == Route.Face -> Stays.FACE
+                    backStack.singleOrNull() != Route.Face -> null
+                    // The player's card is that screen too, while there is something to show on it
+                    cards.card == Card.Player && cards.playerShown -> Stays.PLAYBACK
+                    cards.onFace -> Stays.FACE
                     else -> null
                 }
             }.collect { app.homeStays = it }
         }
         lifecycleScope.launch {
+            // No cards on a locked watch: what they show is behind the PIN
+            combine(app.cards, app.lock.status) { all, lock -> if (lock.locked) emptyList() else all }.collect(cards::set)
+        }
+        lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.CREATED) {
-                // After a sleep the watch wakes on the face – or on the playback screen that stands in its place: kept
-                // where it was, not put away and brought back (owner's test: it grew over the face at every wake)
-                app.wake.wakes.collect { target -> if (target == WakeTarget.FACE) toFace(keepPlayback = Route.Playback in backStack && !app.lock.status.value.locked && app.playbackTakesFace()) }
+                // After a sleep the watch wakes on the face – or on the playback screen, if that is what it fell asleep
+                // with and something is played: kept where it was, as the always-on screen showed it, however it came
+                // there (owner, 24 Dec 2026), and not put away and brought back (owner's test: it grew over the face at
+                // every wake). Told first by the always-on screen, under whose window it is done unseen, then by the system
+                merge(app.homeWakes, app.wake.wakes).collect { target -> if (target == WakeTarget.FACE) toFace(keepPlayback = (Route.Playback in backStack || cards.card == Card.Player) && !app.lock.status.value.locked && app.playbackShown) }
             }
         }
     }
@@ -123,9 +139,14 @@ class HomeActivity : ComponentActivity() {
                 val alreadyHere = hasWindowFocus() && (intent.flags and Intent.FLAG_ACTIVITY_BROUGHT_TO_FRONT) == 0
                 // The crown leads to the launcher, whatever it was up for (review: a pop-up may still have been waited for)
                 overTask = null
-                // Left by the user with the crown: the playback screen doesn't show by itself again before the next start
-                if (alreadyHere && backStack.lastOrNull() == Route.Playback) app.playback.dismissStart()
-                if (alreadyHere && backStack.size == 1 && panels.panel == null) openApps() else toFace()
+                // Left by the user with the crown, also under a screen that lies over it: the player doesn't show by
+                // itself again before the next start
+                if (alreadyHere && (Route.Playback in backStack || cards.card == Card.Player)) app.playback.dismissStart()
+                when {
+                    !alreadyHere || backStack.size > 1 || panels.panel != null -> toFace()
+                    cards.card != null -> lifecycleScope.launch { cards.leave() }
+                    else -> openApps()
+                }
             }
         }
     }
@@ -145,6 +166,8 @@ class HomeActivity : ComponentActivity() {
     override fun onPause() {
         super.onPause()
         app.homeInFront = false
+        // Nothing stands in the middle of a turn behind another app or on a sleeping watch
+        lifecycleScope.launch { cards.rest() }
     }
 
     override fun onDestroy() {
@@ -206,6 +229,7 @@ class HomeActivity : ComponentActivity() {
         overTask = null
         panels.dismiss()
         backStack.retainAll { it == Route.Face || keepPlayback && it == Route.Playback }
+        if (!(keepPlayback && cards.card == Card.Player)) lifecycleScope.launch { cards.toFace() }
     }
 
     /** The power menu: the crown's long press arrives as the voice assistant (SecondOS's overlay, LOGIKA §18), Settings' "Zasilanie" as [ACTION_POWER_MENU]. */

@@ -19,8 +19,11 @@ import androidx.core.content.IntentCompat
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -30,6 +33,8 @@ import kotlinx.coroutines.plus
 import sh.hnet.watch.launcher.ambient.AmbientDisplay
 import sh.hnet.watch.launcher.ambient.Stays
 import sh.hnet.watch.launcher.apps.AppRepository
+import sh.hnet.watch.launcher.cards.Card
+import sh.hnet.watch.launcher.cards.WearTiles
 import sh.hnet.watch.launcher.device.ButtonPosition
 import sh.hnet.watch.launcher.device.DeviceProfile
 import sh.hnet.watch.launcher.device.PhoneConnection
@@ -63,6 +68,10 @@ private const val DREAM_ACTIVITY = "android.service.dreams.DreamActivity"
 private const val ACTION_SLOT_SOURCE_CHANGED = "sh.hnet.watch.launcher.action.SLOT_SOURCE_CHANGED"
 private const val EXTRA_SOURCE = "sh.hnet.watch.launcher.extra.SOURCE"
 private const val EXTRA_SOURCE_SLOTS = "sh.hnet.watch.launcher.extra.SOURCE_SLOTS"
+
+/** … and its word that an app's tile has something new: the service that gives it. */
+private const val ACTION_TILE_CHANGED = "sh.hnet.watch.launcher.action.TILE_CHANGED"
+private const val EXTRA_TILE = "sh.hnet.watch.launcher.extra.TILE"
 private const val PERMISSION_SLOT_SOURCES = "sh.hnet.watch.launcher.permission.SLOT_SOURCES"
 
 /**
@@ -105,6 +114,10 @@ class LauncherApplication : Application() {
     lateinit var touch: TouchToWake
         private set
 
+    /** Apps' tiles, for the cards beside the face. */
+    lateinit var tiles: WearTiles
+        private set
+
     /** Whether the watch is on a wrist. */
     lateinit var wrist: Wrist
         private set
@@ -127,6 +140,11 @@ class LauncherApplication : Application() {
     /** Each button's app (LOGIKA §22), known once the storage is unlocked; until then the buttons do nothing. */
     val buttons: StateFlow<Map<ButtonPosition, ComponentName>> = _buttons.asStateFlow()
 
+    private val _cards = MutableStateFlow<List<Card>>(emptyList())
+
+    /** The cards beside the face, in their order; none until the watch is unlocked. */
+    val cards: StateFlow<List<Card>> = _cards.asStateFlow()
+
     /** The activity in front when the screen went off. */
     private var topAtSleep: ComponentName? = null
 
@@ -148,6 +166,9 @@ class LauncherApplication : Application() {
 
     private val homeActivity by lazy { ComponentName(this, HomeActivity::class.java) }
 
+    /** The playback screen has something to show: what is played, or was paused a moment ago. */
+    val playbackShown: Boolean get() = playback.info.value?.shownAt(SystemClock.elapsedRealtime()) == true
+
     /**
      * The playback screen stands in the face's place (watch link SPEC §4.2.5; owner, 18 Dec 2026): the option is on and
      * the playback that started wasn't left by the user. The options not read yet (the watch not unlocked since it
@@ -157,7 +178,7 @@ class LauncherApplication : Application() {
         startedAt: Long = playback.startedAt.value,
         dismissedStart: Long = playback.dismissedStart.value,
         options: Map<LauncherOption, Boolean>? = optionValues.value,
-        shown: Boolean = playback.info.value?.shownAt(SystemClock.elapsedRealtime()) == true,
+        shown: Boolean = playbackShown,
     ): Boolean = options?.get(LauncherOption.PLAYBACK_AUTO_SHOW) == true && startedAt != 0L && startedAt != dismissedStart && shown
 
     private val _homeFront = MutableStateFlow(false)
@@ -219,6 +240,7 @@ class LauncherApplication : Application() {
         notifications = Notifications(this)
         phone = PhoneConnection(this, scope).also { it.start() }
         playback = Playback(this)
+        tiles = WearTiles(this, scope)
         power = PowerActions(this)
         lock = LockState(this).also { it.start() }
         wrist = Wrist(this).also { it.start() }
@@ -270,6 +292,13 @@ class LauncherApplication : Application() {
             }
         }
         ContextCompat.registerReceiver(this, sources, IntentFilter(ACTION_SLOT_SOURCE_CHANGED), PERMISSION_SLOT_SOURCES, null, ContextCompat.RECEIVER_EXPORTED)
+        // The same way: an app's tile has something new
+        val tileChanges = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                tiles.changed(IntentCompat.getParcelableExtra(intent, EXTRA_TILE, ComponentName::class.java) ?: return)
+            }
+        }
+        ContextCompat.registerReceiver(this, tileChanges, IntentFilter(ACTION_TILE_CHANGED), PERMISSION_SLOT_SOURCES, null, ContextCompat.RECEIVER_EXPORTED)
         scope.launch {
             wake.screenOn.collect { on ->
                 if (on) return@collect
@@ -313,7 +342,18 @@ class LauncherApplication : Application() {
      * it now, if this waking shows the face, before the system's broadcast says the screen is on – the app left at
      * sleep isn't seen in between (review). The broadcast finds the face in front then, and does nothing more.
      */
-    fun faceIfWakingShowsIt() = faceIfShown(wake.target())
+    fun faceIfWakingShowsIt() {
+        val target = wake.target()
+        if (topActivity() != homeActivity) return faceIfShown(target)
+        // The home itself was in front, with a card or a screen of its own: it puts that away
+        lock.refresh()
+        _homeWakes.tryEmit(target)
+    }
+
+    private val _homeWakes = MutableSharedFlow<WakeTarget>(extraBufferCapacity = 1)
+
+    /** A waking told to the home while the always-on screen's window still covers it ([faceIfWakingShowsIt]). */
+    val homeWakes: SharedFlow<WakeTarget> = _homeWakes.asSharedFlow()
 
     /**
      * The face in front, the launcher's screens above it closed ([HomeActivity.EXTRA_TO_FACE]). Not before the first run is over: until then Settings' first run is the home screen, and bringing the face would skip its steps (Settings LOGIKA-5a §3).
@@ -352,6 +392,11 @@ class LauncherApplication : Application() {
         }
         touch.follow(options.values.map { it.getValue(LauncherOption.TAP_TO_WAKE) }, wake.screenOn)
         scope.launch { settings.buttons.collect { _buttons.value = it } }
+        // The cards: Zdrowie's day and the player (choosing and ordering them comes with its design, LOGIKA §41)
+        scope.launch {
+            val health = ComponentName.unflattenFromString(getString(R.string.config_healthTile))
+            apps.apps.collect { _cards.value = listOfNotNull(health?.takeIf(tiles::offered)?.let(Card::Tile), Card.Player) }
+        }
         // The faces as the phone has them (FacesProvider): which is on the watch and how it fares, which the picker
         // shows, and – from the pictures themselves – how the running one looks
         if (facePictures == null) {

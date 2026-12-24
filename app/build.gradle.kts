@@ -78,5 +78,13 @@ dependencies {
     implementation(libs.watchface.client)
     implementation(libs.watchface.editor)
 
+    // Apps' tiles, the cards beside the face: Wear's own library for whoever shows them
+    implementation(libs.tiles.renderer)
+    implementation(libs.tiles)
+    implementation(libs.protolayout)
+    implementation(libs.protolayout.renderer)
+    implementation(libs.protolayout.proto)
+    implementation(libs.concurrent.futures.ktx)
+
     testImplementation(libs.junit)
 }

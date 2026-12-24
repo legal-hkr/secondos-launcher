@@ -96,7 +96,9 @@
          this permission, which Wear OS's home holds – on SecondOS the compatibility package defines it
          (secondos-vendor/apps/wearable-compat), for apps signed as the system -->
     <uses-permission android:name="com.google.android.wearable.permission.BIND_COMPLICATION_PROVIDER" />
-    <!-- A source's word that it has something new comes from the compatibility package alone: only it holds this -->
+    <!-- The same way: apps' tiles, the cards beside the face -->
+    <uses-permission android:name="com.google.android.wearable.permission.BIND_TILE_PROVIDER" />
+    <!-- A source's or a tile's word that it has something new comes from the compatibility package alone: only it holds this -->
     <permission
         android:name="sh.hnet.watch.launcher.permission.SLOT_SOURCES"
         android:protectionLevel="signature" />
@@ -105,6 +107,10 @@
         <!-- Apps' sources of data for the faces' slots -->
         <intent>
             <action android:name="android.support.wearable.complications.ACTION_COMPLICATION_UPDATE_REQUEST" />
+        </intent>
+        <!-- Apps' tiles -->
+        <intent>
+            <action android:name="androidx.wear.tiles.action.BIND_TILE_PROVIDER" />
         </intent>
         <!-- Watch faces: live wallpapers with a control service and an editor -->
         <intent>

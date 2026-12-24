@@ -90,5 +90,6 @@
     <string name="playback_next">Następny</string>
     <string name="playback_volume">Głośność telefonu</string>
     <string name="playback_mark">Odtwarzanie</string>
+    <string name="label_nothing_playing">Nic nie jest odtwarzane</string>
     <string name="workout_mark">Trening w toku</string>
 </resources>

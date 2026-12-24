@@ -2,6 +2,8 @@ package sh.hnet.watch.launcher.ui
 
 import android.app.PendingIntent
 import android.content.ActivityNotFoundException
+import sh.hnet.watch.launcher.ambient.Stays
+import sh.hnet.watch.launcher.cards.Card
 import sh.hnet.watch.launcher.media.PlaybackInfo
 import androidx.compose.runtime.produceState
 import sh.hnet.watch.launcher.notifications.NotificationAction
@@ -37,6 +39,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.ui.NavDisplay
+import androidx.wear.compose.foundation.hierarchicalFocusGroup
 import androidx.wear.compose.material3.AppScaffold
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.SwipeToDismissBox
@@ -91,6 +94,7 @@ private val Route.uncovered: Boolean get() = this is Route.Reply || this == Rout
 fun LauncherNav(
     backStack: SnapshotStateList<Route>,
     panels: PanelState,
+    cards: CardsState,
     /** What a locked watch does only after the PIN (D35). */
     gate: UnlockGate,
     /** The launcher is up only for a notification opened from its preview over another app; [onBackToApp] brings that app back, once the notification is done with. */
@@ -173,7 +177,24 @@ fun LauncherNav(
         }
     }
 
-    // The playback screen shows by itself from a start on (watch link SPEC §4.2.5; owner, 18 Dec 2026), until the user
+    /**
+     * The player in front, brought by a tap or – [byItself] – by a playback that started. With its card in the row that
+     * is the only player: the launcher's screens above the face close (owner's D187) and the row is set at the card.
+     */
+    fun showPlayer(byItself: Boolean) {
+        // By what cards there are, not by the row's: right after the PIN it has none yet, and shows this one as they come (review)
+        if (Card.Player !in app.cards.value) {
+            app.playback.recallStart()
+            if (Route.Playback !in backStack) backStack.add(Route.Playback)
+            return
+        }
+        val coming = if (backStack.size == 1 && cards.onFace) Passing.COMES_OVER_FACE else Passing.COMES
+        backStack.retainAll(listOf(Route.Face))
+        panels.dismiss()
+        scope.launch { cards.show(Card.Player, coming, byItself) }
+    }
+
+    // The player shows by itself from a start on (watch link SPEC §4.2.5; owner, 18 Dec 2026), until the user
     // leaves it: then not again before the next start. Over the launcher's other screens too (owner), but not over the
     // power menu, the keyboard, the flashlight or the faces; behind another app it waits for the launcher to be back.
     // Put away by the watch itself (a lock), it is back. With the screen off it doesn't wake the watch. Not on a locked
@@ -182,11 +203,33 @@ fun LauncherNav(
     val dismissedStart by app.playback.dismissedStart.collectAsState()
     val optionValues by app.optionValues.collectAsState()
     val homeFront by app.homeFront.collectAsState()
-    val autoShowBlocked = lock.locked || overApp || backStack.any { it is Route.PowerMenu || it is Route.Reply || it is Route.Flashlight || it is Route.Picker || it is Route.AllFaces }
+    val autoShowBlocked = lock.locked || overApp || backStack.any { it is Route.PowerMenu || it is Route.Reply || it is Route.Flashlight || it is Route.Picker || it is Route.AllFaces } ||
+        // There already, or being turned away from; and without the row nobody knows yet whether the player is in it
+        cards.onPlayer || cards.card == Card.Player || cards.count == 0
     val autoShowNow = app.playbackTakesFace(startedAt, dismissedStart, optionValues, playingShown != null) && screenOn && !ambient && homeFront && !autoShowBlocked
     LaunchedEffect(autoShowNow, Route.Playback in backStack) {
-        if (autoShowNow && Route.Playback !in backStack) backStack.add(Route.Playback)
+        // Asked again: the card may have been left a moment ago, which this composition doesn't know yet
+        if (autoShowNow && Route.Playback !in backStack && app.playbackTakesFace()) showPlayer(byItself = true)
     }
+    LaunchedEffect(cards) { cards.followPlayer(onCome = app.playback::recallStart, onLeft = app.playback::dismissStart) }
+    // The playback over, a card that came by itself goes by itself; one the user turned to stays, with nothing played
+    val playerLeaves = cards.playerByItself && cards.card == Card.Player && playingShown == null && screenOn && !ambient
+    LaunchedEffect(playerLeaves) {
+        if (!playerLeaves) return@LaunchedEffect
+        delay(PLAYBACK_ENDED_MS)
+        cards.leave()
+    }
+    // What the player's card has for a sleeping watch's screen. Nothing any more while it is there: the face in its
+    // place first, or the screen would go off with what stood on it
+    LaunchedEffect(playingShown != null, ambient) {
+        if (playingShown == null && ambient && app.homeStays == Stays.PLAYBACK) cards.toFace()
+        cards.playerShown = playingShown != null
+    }
+
+    // The cards beside the one looked at: their apps are asked ahead, so that a card isn't empty as it comes
+    val beside = cards.beside
+    val rowSeen = backStack.size == 1 && homeFront && screenOn && !ambient
+    LaunchedEffect(beside, rowSeen) { if (rowSeen) beside.forEach { if (it is Card.Tile) app.tiles.of(it.component).ahead() } }
 
     // An action of a phone notification: waiting for the phone's answer, then what it said ([BridgeContract]'s results)
     var phoneActionRunning by remember { mutableStateOf(false) }
@@ -235,9 +278,9 @@ fun LauncherNav(
         BoxWithConstraints(
             Modifier
                 .fillMaxSize()
-                // The crown over the face and its panels (PanelState.onRotary); screens above the face scroll by themselves
+                // The crown over the face and its panels (PanelState.onRotary); cards and screens above the face have it for themselves
                 .onPreRotaryScrollEvent { event ->
-                    backStack.size == 1 && !ambient && panels.onRotary(event.verticalScrollPixels, rotaryHeight, scope, spatial) {
+                    backStack.size == 1 && cards.onFace && !ambient && panels.onRotary(event.verticalScrollPixels, rotaryHeight, scope, spatial) {
                         haptics.performHapticFeedback(HapticFeedbackType.Confirm)
                     }
                 },
@@ -246,69 +289,117 @@ fun LauncherNav(
             rotaryHeight = height
             // The face lies under the navigation, not in it: Wear's SwipeToDismissBox paints its foreground screen's
             // background (black), which would hide the face drawn in the wallpaper layer
-            FaceScreen(
-                interactive = backStack.size == 1 && panels.panel == null && !ambient,
-                dragEnabled = backStack.size == 1 && !ambient,
-                ambient = ambient,
-                ambientNow = ambientNow,
-                state = faceState,
-                status = status,
-                marksBand = app.profile.marksBand(faceState.face),
-                chargingRingVisible = chargingRing,
-                unread = anyUnread,
-                locked = lock.locked,
-                playing = playingShown?.playing == true,
-                onPlayback = { if (Route.Playback !in backStack) backStack.add(Route.Playback) },
-                onWorkout = workout?.let { open -> { if (!app.notifications.send(open)) cantOpen = true } },
-                // Only the PIN, then the face as it was (owner, 17 Dec 2026)
-                onLockedTap = { gate.afterUnlock { } },
-                onSlotTap = { x, y ->
-                    val tap = app.faceHost.slotAt(x, y)
-                    when (tap?.source) {
-                        null -> false
-                        // The battery: its page in Settings, by Android's own action for it
-                        is SlotSource.Battery -> {
-                            gate.run { if (!tryStart(Intent(Intent.ACTION_POWER_USAGE_SUMMARY).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))) cantOpen = true }
-                            true
-                        }
-                        // The day of the week leads nowhere: the watch has no calendar
-                        is SlotSource.DayOfWeek -> true
-                        // What an app's source said a tap opens (Zdrowie for the steps); another app, so past the PIN
-                        is SlotSource.App -> {
-                            tap.action?.let { action ->
-                                gate.run {
-                                    try {
-                                        action.send()
-                                    } catch (e: PendingIntent.CanceledException) {
-                                        cantOpen = true
-                                    }
+            CardPages(
+                cards = cards,
+                swipes = backStack.size == 1 && panels.panel == null && !ambient,
+                still = reducedMotion,
+                // The crown is a card's while no screen lies over it
+                modifier = Modifier.hierarchicalFocusGroup(active = backStack.size == 1),
+                face = {
+                    FaceScreen(
+                        state = faceState,
+                        status = status,
+                        marksBand = app.profile.marksBand(faceState.face),
+                        chargingRingVisible = chargingRing,
+                        ambient = ambient,
+                        ambientNow = ambientNow,
+                        unread = anyUnread,
+                        locked = lock.locked,
+                        workout = workout != null,
+                        playing = playingShown?.playing == true,
+                    )
+                },
+                faceTouch = { here ->
+                    FaceTouch(
+                        state = faceState,
+                        status = status,
+                        marksBand = app.profile.marksBand(faceState.face),
+                        // The face that is shown: another one, kept ahead, would take the crown from it (review)
+                        interactive = here && backStack.size == 1 && cards.onFace && panels.panel == null && !ambient,
+                        dragEnabled = backStack.size == 1 && !ambient,
+                        ambient = ambient,
+                        unread = anyUnread,
+                        locked = lock.locked,
+                        playing = playingShown?.playing == true,
+                        onPlayback = { showPlayer(byItself = false) },
+                        onWorkout = workout?.let { open -> { if (!app.notifications.send(open)) cantOpen = true } },
+                        // Only the PIN, then the face as it was (owner, 17 Dec 2026)
+                        onLockedTap = { gate.afterUnlock { } },
+                        // The PIN, then the card the swipe led to (owner's D189)
+                        onLockedSwipe = { next ->
+                            gate.afterUnlock {
+                                val row = app.cards.value
+                                val led = if (next) row.firstOrNull() else row.lastOrNull()
+                                if (led != null) {
+                                    // It is what was asked for: a player that would come up by itself now doesn't take its place
+                                    if (led != Card.Player) app.playback.dismissStart()
+                                    app.lock.refresh()
+                                    scope.launch { cards.show(led) }
                                 }
                             }
-                            true
+                        },
+                        onSlotTap = { x, y ->
+                            val tap = app.faceHost.slotAt(x, y)
+                            when (tap?.source) {
+                                null -> false
+                                // The battery: its page in Settings, by Android's own action for it
+                                is SlotSource.Battery -> {
+                                    gate.run { if (!tryStart(Intent(Intent.ACTION_POWER_USAGE_SUMMARY).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))) cantOpen = true }
+                                    true
+                                }
+                                // The day of the week leads nowhere: the watch has no calendar
+                                is SlotSource.DayOfWeek -> true
+                                // What an app's source said a tap opens (Zdrowie for the steps); another app, so past the PIN
+                                is SlotSource.App -> {
+                                    tap.action?.let { action ->
+                                        gate.run {
+                                            try {
+                                                action.send()
+                                            } catch (e: PendingIntent.CanceledException) {
+                                                cantOpen = true
+                                            }
+                                        }
+                                    }
+                                    true
+                                }
+                            }
+                        },
+                        onLongPress = {
+                            // The picker and the editor need the PIN on a locked watch (D35)
+                            if (!openingPicker) gate.run {
+                                openingPicker = true
+                                scope.launch {
+                                    faces = installedFaces(context)
+                                    val face = app.faceHost.state.value.face
+                                    currentImage = app.faceHost.renderCurrent()?.let { face to it }
+                                    app.faceHost.dismissFailureNote()
+                                    // Only from the face: a crown press meanwhile went elsewhere
+                                    if (backStack.size == 1 && panels.panel == null && cards.card == null) backStack.add(Route.Picker)
+                                    openingPicker = false
+                                }
+                            }
+                        },
+                        // Both panels open on a locked watch too (owner, 17 Dec 2026, D35 B – as AOSP 11's quick settings on a
+                        // phone's lock screen: the PIN protects the data, not the switches); leaving quick settings for a list or
+                        // another app asks for the PIN (QuickSettingsPanel's onOpen and onSettings below)
+                        onDragStart = { down -> panels.start(if (down) Panel.QUICK else Panel.NOTIFICATIONS) },
+                        onDrag = { dy -> panels.dragBy(dy, height) },
+                        onDragEnd = { panels.settle(scope, spatial) },
+                    )
+                },
+                card = { card, here ->
+                    when (card) {
+                        // As the playback screen, but there for good: what was paused stays for as long as its player does
+                        Card.Player -> when (val info = playing) {
+                            null -> NothingPlayed()
+                            else -> {
+                                val away = phoneConnected == false
+                                PlaybackScreen(info, app.playback, phoneAway = away, controlsEnabled = !(away && info.fromPhone), shown = screenOn && here, dimmed = ambientNow.takeIf { ambient })
+                            }
                         }
+                        is Card.Tile -> TileCard(app.tiles.of(card.component), looked = here && cards.card == card && rowSeen)
                     }
                 },
-                onLongPress = {
-                    // The picker and the editor need the PIN on a locked watch (D35)
-                    if (!openingPicker) gate.run {
-                        openingPicker = true
-                        scope.launch {
-                            faces = installedFaces(context)
-                            val face = app.faceHost.state.value.face
-                            currentImage = app.faceHost.renderCurrent()?.let { face to it }
-                            app.faceHost.dismissFailureNote()
-                            // Only from the face: a crown press meanwhile went elsewhere
-                            if (backStack.size == 1 && panels.panel == null) backStack.add(Route.Picker)
-                            openingPicker = false
-                        }
-                    }
-                },
-                // Both panels open on a locked watch too (owner, 17 Dec 2026, D35 B – as AOSP 11's quick settings on a
-                // phone's lock screen: the PIN protects the data, not the switches); leaving quick settings for a list or
-                // another app asks for the PIN (QuickSettingsPanel's onOpen and onSettings below)
-                onDragStart = { down -> panels.start(if (down) Panel.QUICK else Panel.NOTIFICATIONS) },
-                onDrag = { dy -> panels.dragBy(dy, height) },
-                onDragEnd = { panels.settle(scope, spatial) },
             )
 
             // Quick settings from the top, notifications from the bottom, following the finger (LOGIKA §12)
@@ -367,7 +458,14 @@ fun LauncherNav(
                                 phoneAway = phoneConnected == false,
                                 playing = playingShown,
                                 playback = app.playback,
-                                onOpenPlayback = { if (Route.Playback !in backStack) backStack.add(Route.Playback) },
+                                // On a locked watch after the PIN: there is no row without it
+                                onOpenPlayback = {
+                                    gate.run {
+                                        // Unlocked, which the system tells everybody a moment later
+                                        app.lock.refresh()
+                                        showPlayer(byItself = false)
+                                    }
+                                },
                             )
                         }
                     }
@@ -538,7 +636,7 @@ fun LauncherNav(
                         }
                         last?.let { info ->
                             val away = phoneConnected == false
-                            PlaybackScreen(info, app.playback, phoneAway = away, controlsEnabled = !ended && !(away && info.fromPhone), screenOn = screenOn, dimmed = ambientNow.takeIf { ambient })
+                            PlaybackScreen(info, app.playback, phoneAway = away, controlsEnabled = !ended && !(away && info.fromPhone), shown = screenOn, dimmed = ambientNow.takeIf { ambient })
                         }
                     }
                     entry<Route.NotificationGroup> { route ->

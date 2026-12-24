@@ -42,8 +42,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.painter.BitmapPainter
@@ -60,6 +58,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.wear.compose.foundation.requestFocusOnHierarchyActive
 import androidx.wear.compose.material3.Card
 import androidx.wear.compose.material3.CardDefaults
 import androidx.wear.compose.material3.CircularProgressIndicator
@@ -69,7 +68,6 @@ import androidx.wear.compose.material3.IconToggleButton
 import androidx.wear.compose.material3.IconToggleButtonDefaults
 import androidx.wear.compose.material3.LevelIndicator
 import androidx.wear.compose.material3.MaterialTheme
-import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.TimeSource
@@ -92,10 +90,11 @@ import kotlin.math.abs
  * volume's indicator stands in for the progress. No seeking (§4.2.4).
  *
  * @param controlsEnabled False without the phone (its line says so in the artist's place) and once the playback ended
+ * @param shown It is what the lit screen shows. Kept ready out of sight, as the player's card beside the face is, it counts nothing and nothing moves on it
  * @param dimmed The always-on screen's minute while the watch sleeps with this on it; null: the watch is awake
  */
 @Composable
-fun PlaybackScreen(info: PlaybackInfo, playback: Playback, phoneAway: Boolean, controlsEnabled: Boolean, screenOn: Boolean, dimmed: LocalDateTime? = null) {
+fun PlaybackScreen(info: PlaybackInfo, playback: Playback, phoneAway: Boolean, controlsEnabled: Boolean, shown: Boolean, dimmed: LocalDateTime? = null) {
     if (dimmed != null) {
         // What is played as of this minute: a new track shows with the next one, when the screen is drawn anyway
         val latest by rememberUpdatedState(info)
@@ -105,10 +104,10 @@ fun PlaybackScreen(info: PlaybackInfo, playback: Playback, phoneAway: Boolean, c
         return
     }
     // The time and the arc move once a second while playing, on whole seconds of the position (§4.2.1): no frame-by-frame drawing
-    val now by produceState(SystemClock.elapsedRealtime(), info, screenOn) {
+    val now by produceState(SystemClock.elapsedRealtime(), info, shown) {
         value = SystemClock.elapsedRealtime()
         // Nothing to count without a length (a stream shows no time), nor at the end, where the position stands still
-        while (info.playing && screenOn && info.duration > 0) {
+        while (info.playing && shown && info.duration > 0) {
             val position = info.positionAt(value)
             if (position >= info.duration) break
             delay(((1000 - position % 1000) / info.speed).toLong().coerceIn(50, 1000))
@@ -120,8 +119,6 @@ fun PlaybackScreen(info: PlaybackInfo, playback: Playback, phoneAway: Boolean, c
     val latest by rememberUpdatedState(info)
 
     // The crown: the volume, one step a notch's worth; its indicator shows while turning and for a moment after (§4.2.3)
-    val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
     var turned by remember { mutableFloatStateOf(0f) }
     var volumeTouched by remember { mutableLongStateOf(0L) }
     var volumeShown by remember { mutableStateOf(false) }
@@ -148,40 +145,41 @@ fun PlaybackScreen(info: PlaybackInfo, playback: Playback, phoneAway: Boolean, c
                 }
                 true
             }
-            .focusRequester(focus)
+            // Only while it is the screen – or, as the player's card, the page – that is shown
+            .requestFocusOnHierarchyActive()
             .focusable(),
     ) {
         Cover(info, Modifier.blackRim())
-        ScreenScaffold(timeText = { TimeText() }) {
-            Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                // The lines of text keep clear of the round edge; the controls take the screen's width, which they need
-                // (owner's test: inside the same margins the row didn't fit, and the last button was squeezed off centre)
-                Source(info)
-                // A title too long for its line scrolls, as in the family's Music app (owner, 18 Dec 2026; the SPEC's §4.2.1 had an ellipsis)
-                Text(info.title.orEmpty(), Modifier.padding(horizontal = TEXT_MARGIN).titleMarquee(), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onBackground, maxLines = 1)
-                Artist(info, phoneAway)
-                Spacer(Modifier.height(4.dp))
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    // A missing action disables its button; it keeps its place, so play/pause stays centred (§4.2.2)
-                    IconButton(onClick = playback::previous, enabled = controlsEnabled && info.canPrevious) {
-                        Icon(painterResource(R.drawable.ic_skip_previous), contentDescription = stringResource(R.string.playback_previous))
-                    }
-                    PlayPauseButton(info, playback, controlsEnabled, IconToggleButtonDefaults.LargeSize, large = true)
-                    IconButton(onClick = playback::next, enabled = controlsEnabled && info.canNext) {
-                        Icon(painterResource(R.drawable.ic_skip_next), contentDescription = stringResource(R.string.playback_next))
-                    }
+        // Its own, not a scaffold's: that one stands still over the pages while they are turned
+        TimeText()
+        Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            // The lines of text keep clear of the round edge; the controls take the screen's width, which they need
+            // (owner's test: inside the same margins the row didn't fit, and the last button was squeezed off centre)
+            Source(info)
+            // A title too long for its line scrolls, as in the family's Music app (owner, 18 Dec 2026; the SPEC's §4.2.1 had an ellipsis)
+            Text(info.title.orEmpty(), Modifier.padding(horizontal = TEXT_MARGIN).titleMarquee(moves = shown), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onBackground, maxLines = 1)
+            Artist(info, phoneAway)
+            Spacer(Modifier.height(4.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                // A missing action disables its button; it keeps its place, so play/pause stays centred (§4.2.2)
+                IconButton(onClick = playback::previous, enabled = controlsEnabled && info.canPrevious) {
+                    Icon(painterResource(R.drawable.ic_skip_previous), contentDescription = stringResource(R.string.playback_previous))
                 }
-                Spacer(Modifier.height(4.dp))
-                // A stream without a length shows no time, as it shows no arc: what a radio's app gives for a position is
-                // no time of anything (owner's test; the SPEC's §4.2.2 had the elapsed time alone). The line keeps its
-                // place, so the controls stand where they always do
-                Text(
-                    if (info.duration > 0) stringResource(R.string.playback_time, playbackTime(position), playbackTime(info.duration)) else "",
-                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                )
+                PlayPauseButton(info, playback, controlsEnabled, IconToggleButtonDefaults.LargeSize, large = true)
+                IconButton(onClick = playback::next, enabled = controlsEnabled && info.canNext) {
+                    Icon(painterResource(R.drawable.ic_skip_next), contentDescription = stringResource(R.string.playback_next))
+                }
             }
+            Spacer(Modifier.height(4.dp))
+            // A stream without a length shows no time, as it shows no arc: what a radio's app gives for a position is
+            // no time of anything (owner's test; the SPEC's §4.2.2 had the elapsed time alone). The line keeps its
+            // place, so the controls stand where they always do
+            Text(
+                if (info.duration > 0) stringResource(R.string.playback_time, playbackTime(position), playbackTime(info.duration)) else "",
+                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+            )
         }
         if (volumeShown && info.volumeMax > 0) {
             val description = stringResource(R.string.playback_volume)
@@ -198,6 +196,17 @@ fun PlaybackScreen(info: PlaybackInfo, playback: Playback, phoneAway: Boolean, c
                 strokeWidth = 5.dp,
             )
         }
+    }
+}
+
+/** The player's card while nothing is played (owner's D183, as the page beside a workout in Zdrowie). */
+@Composable
+fun NothingPlayed() {
+    TimeText()
+    Column(Modifier.fillMaxSize().padding(horizontal = TEXT_MARGIN), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        Icon(painterResource(R.drawable.ic_music_note), contentDescription = null, modifier = Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(8.dp))
+        Text(stringResource(R.string.label_nothing_playing), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
     }
 }
 
@@ -260,22 +269,21 @@ private fun DimmedPlayback(info: PlaybackInfo, phoneAway: Boolean, now: LocalDat
     }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         Cover(info, shifted)
-        ScreenScaffold(timeText = { TimeText(timeSource = time) }) {
-            Column(shifted.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                Source(info, MaterialTheme.typography.labelSmall.regular())
-                // One too long for its line begins where it does on the screen on, not in the middle of what the ellipsis leaves
-                Text(
-                    info.title.orEmpty(),
-                    Modifier.padding(horizontal = TEXT_MARGIN),
-                    style = MaterialTheme.typography.titleMedium.regular(),
-                    color = MaterialTheme.colorScheme.onBackground,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Artist(info, phoneAway, MaterialTheme.typography.bodySmall.regular())
-                Spacer(Modifier.height(4.dp + IconToggleButtonDefaults.LargeSize + 4.dp))
-                Text("", style = MaterialTheme.typography.labelMedium, maxLines = 1)
-            }
+        TimeText(timeSource = time)
+        Column(shifted.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            Source(info, MaterialTheme.typography.labelSmall.regular())
+            // One too long for its line begins where it does on the screen on, not in the middle of what the ellipsis leaves
+            Text(
+                info.title.orEmpty(),
+                Modifier.padding(horizontal = TEXT_MARGIN),
+                style = MaterialTheme.typography.titleMedium.regular(),
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Artist(info, phoneAway, MaterialTheme.typography.bodySmall.regular())
+            Spacer(Modifier.height(4.dp + IconToggleButtonDefaults.LargeSize + 4.dp))
+            Text("", style = MaterialTheme.typography.labelMedium, maxLines = 1)
         }
     }
 }
@@ -349,10 +357,11 @@ fun MediaCard(info: PlaybackInfo, playback: Playback, controlsEnabled: Boolean, 
  * A title's scrolling when it is too long for its line, with both ends fading out over [TITLE_FADE] instead of being
  * cut – the family's, from Music's player (`titleMarquee`): the fade at the start lies in the margin before the text,
  * so a title at rest stays whole. A title that fits its line doesn't scroll and isn't faded, and nothing is drawn
- * again while it rests.
+ * again while it rests. [moves]: false while nobody sees it – a title that scrolls asks for every frame, its pauses
+ * and a page out of sight included.
  */
 @Composable
-private fun Modifier.titleMarquee(): Modifier {
+private fun Modifier.titleMarquee(moves: Boolean): Modifier {
     // A title that fits doesn't scroll, so its ends stay sharp. Written while measuring and read while drawing only.
     var scrolls by remember { mutableStateOf(false) }
     return this
@@ -380,7 +389,7 @@ private fun Modifier.titleMarquee(): Modifier {
                 blendMode = BlendMode.DstIn,
             )
         }
-        .basicMarquee(iterations = Int.MAX_VALUE, repeatDelayMillis = TITLE_PAUSE_MS, initialDelayMillis = TITLE_PAUSE_MS)
+        .basicMarquee(iterations = if (moves) Int.MAX_VALUE else 0, repeatDelayMillis = TITLE_PAUSE_MS, initialDelayMillis = TITLE_PAUSE_MS)
         .padding(start = TITLE_FADE)
 }
 

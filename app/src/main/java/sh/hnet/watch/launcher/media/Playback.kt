@@ -101,6 +101,11 @@ class Playback(private val context: Context) {
         _dismissedStart.value = _startedAt.value
     }
 
+    /** The playback screen is in front again, whoever brought it: a start left before counts anew, until the user leaves it once more. */
+    fun recallStart() {
+        _dismissedStart.value = 0L
+    }
+
     // Main thread only
     private var listener: ComponentName? = null
     private val followed = HashMap<MediaSession.Token, Followed>()

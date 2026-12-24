@@ -7,6 +7,9 @@ lifecycle = "2.11.1"
 composeBom = "2026.12.00"
 wearCompose = "1.7.2"
 watchface = "1.2.1"
+tiles = "1.6.2"
+protolayout = "1.4.2"
+concurrentFutures = "1.3.0"
 navigation3 = "1.2.2"
 datastore = "1.3.0"
 junit = "4.13.2"
@@ -25,6 +28,12 @@ wear-compose-material3 = { group = "androidx.wear.compose", name = "compose-mate
 wear-compose-foundation = { group = "androidx.wear.compose", name = "compose-foundation", version.ref = "wearCompose" }
 watchface-client = { group = "androidx.wear.watchface", name = "watchface-client", version.ref = "watchface" }
 watchface-editor = { group = "androidx.wear.watchface", name = "watchface-editor", version.ref = "watchface" }
+tiles = { group = "androidx.wear.tiles", name = "tiles", version.ref = "tiles" }
+tiles-renderer = { group = "androidx.wear.tiles", name = "tiles-renderer", version.ref = "tiles" }
+protolayout-renderer = { group = "androidx.wear.protolayout", name = "protolayout-renderer", version.ref = "protolayout" }
+protolayout-proto = { group = "androidx.wear.protolayout", name = "protolayout-proto", version.ref = "protolayout" }
+protolayout = { group = "androidx.wear.protolayout", name = "protolayout", version.ref = "protolayout" }
+concurrent-futures-ktx = { group = "androidx.concurrent", name = "concurrent-futures-ktx", version.ref = "concurrentFutures" }
 wear-compose-navigation3 = { group = "androidx.wear.compose", name = "compose-navigation3", version.ref = "wearCompose" }
 navigation3-runtime = { group = "androidx.navigation3", name = "navigation3-runtime", version.ref = "navigation3" }
 navigation3-ui = { group = "androidx.navigation3", name = "navigation3-ui", version.ref = "navigation3" }

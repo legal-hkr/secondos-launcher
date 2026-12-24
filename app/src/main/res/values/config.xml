@@ -4,4 +4,6 @@
          SystemDataSources.DATA_SOURCE_STEP_COUNT): on Wear OS the system counts them itself, on SecondOS Zdrowie does.
          Empty: no steps for the faces. -->
     <string name="config_stepsDataSource" translatable="false">sh.hnet.watch.health/sh.hnet.watch.health.face.StepsDataSource</string>
+    <!-- The app's tile that is a card beside the face from the start: the day's dial of Zdrowie. Empty: none. -->
+    <string name="config_healthTile" translatable="false">sh.hnet.watch.health/sh.hnet.watch.health.tile.DayTile</string>
 </resources>
