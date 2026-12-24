@@ -151,6 +151,12 @@ class HomeActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        // Before anything is drawn: a tile whose time is over isn't seen as the watch wakes
+        app.tiles.dropStale()
+    }
+
     override fun onResume() {
         super.onResume()
         app.homeInFront = true

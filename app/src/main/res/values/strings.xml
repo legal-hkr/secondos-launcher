@@ -16,6 +16,8 @@
 
     <!-- The tiles beside the face (tiles SPEC §9) -->
     <string name="tile_player">Player</string>
+    <string name="button_try_again">Try again</string>
+    <string name="content_description_loading">Loading</string>
 
     <string name="content_description_charging">Charging (%s)</string>
     <string name="content_description_battery_low">Battery low</string>

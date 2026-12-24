@@ -42,6 +42,10 @@ class WearTiles(private val context: Context, private val scope: CoroutineScope,
     @MainThread
     fun of(component: ComponentName): WearTile = tiles.getOrPut(component) { WearTile(context, component, scope) }
 
+    /** What isn't true any more is no longer there to be seen: for a home that comes back after a sleep. */
+    @MainThread
+    fun dropStale() = tiles.values.forEach(WearTile::dropStale)
+
     /** The app of [component] says its tile has something new: heard only by a tile that is looked at – any other is asked anyway once it is. */
     @MainThread
     fun changed(component: ComponentName) {

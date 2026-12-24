@@ -23,6 +23,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -31,10 +32,27 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-/** How a tile is to look now: its app's layout, the pictures it names and the state it may draw from. */
-class TileLook(val layout: Layout, val resources: Resources, val state: State?)
+/** How a tile is to look now: its app's layout, the pictures it names and the state it may draw from. It is true [until] then (ms since 1970), as its app says. */
+class TileLook(val layout: Layout, val resources: Resources, val state: State?, val until: Long)
+
+/** How long an app has left a tile that is looked at without anything to show (tiles SPEC §3). */
+enum class Waiting {
+    /** Just asked: an answer usually comes before anybody notices. */
+    ASKED,
+
+    /** Long enough to say that it is being waited for. */
+    LATE,
+
+    /** Too long: it doesn't work. What comes after all is still shown. */
+    FAILED,
+}
 
 /**
  * One app's tile, through androidx's own client for whoever shows tiles ([DefaultTileClient]: it binds the app's
@@ -47,8 +65,15 @@ class TileLook(val layout: Layout, val resources: Resources, val state: State?)
 class WearTile(private val context: Context, val component: ComponentName, private val scope: CoroutineScope) {
     private val _look = MutableStateFlow<TileLook?>(null)
 
-    /** As its app last gave it; null until it has. */
+    /** As its app last gave it; null until it has, and once that isn't true any more. */
     val look: StateFlow<TileLook?> = _look.asStateFlow()
+    private val _waiting = MutableStateFlow(Waiting.ASKED)
+
+    /** Without a [look]: how the waiting for one goes. */
+    val waiting: StateFlow<Waiting> = _waiting.asStateFlow()
+
+    /** Counts the user's own askings ([retry]). */
+    private val tries = MutableStateFlow(0)
 
     private var client: TileClient? = null
     private var resources: Resources? = null
@@ -58,7 +83,13 @@ class WearTile(private val context: Context, val component: ComponentName, priva
 
     /** The asking of [ahead], while it lasts. */
     private var asking: Job? = null
+
+    /** The app's answer that is waited for: given up by [retry], as an app that hangs would take half a minute. */
+    private var calling: Job? = null
     private var followed = false
+
+    /** What the app gave last can't be drawn. */
+    private var broken = false
 
     /** What to ask with: the state a tap on the tile leaves for the app's next answer, empty for any other reason. */
     private val asks = Channel<State>(Channel.UNLIMITED)
@@ -75,8 +106,30 @@ class WearTile(private val context: Context, val component: ComponentName, priva
         asks.trySend(state)
     }
 
+    /** The user asks once more: anew, whatever is still waited for. */
+    fun retry() {
+        broken = false
+        tries.update { it + 1 }
+        calling?.cancel()
+        // Not followed yet: it is asked anyway, once the asking of [ahead] has ended by this
+        if (followed) asks.trySend(NOTHING)
+    }
+
+    /** [bad] can't be drawn and nothing stands in its place: to the user the same as no answer, at once. */
+    fun undrawable(bad: TileLook) {
+        if (_look.value !== bad) return
+        broken = true
+        _look.value = null
+    }
+
+    /** Yesterday's steps are not to be seen for a moment before today's come. */
+    fun dropStale() {
+        if (_look.value.let { it != null && it.until <= System.currentTimeMillis() }) _look.value = null
+    }
+
     /** The card stands beside the one looked at: its app is asked once, not to show it empty as it comes. Not if it has just answered. */
     fun ahead() {
+        dropStale()
         if (followed || asking?.isActive == true || justAnswered() != null) return
         asking = scope.launch {
             resources = null
@@ -88,16 +141,31 @@ class WearTile(private val context: Context, val component: ComponentName, priva
 
     /** The card is looked at, until cancelled. */
     suspend fun follow() = coroutineScope {
-        // Under way already: this asking is the one it would begin with
-        asking?.join()
-        // What came while nobody looked: the asking that follows answers it
+        dropStale()
+        // What came while nobody looked: the asking that follows answers it. What comes from here on is the user's
         while (asks.tryReceive().isSuccess) continue
-        var ready = justAnswered().takeIf { words.tryReceive().isFailure }
-        // Asked for anew too: the app may have been updated since, and its pictures with it
-        if (ready == null) resources = null
-        tell(client(), "shown") { it.sendOnTileEnterEvent() }
-        followed = true
+        val waits = launch {
+            combine(tries, look.map { it != null }.distinctUntilChanged()) { _, there -> there }.collectLatest { there ->
+                _waiting.value = Waiting.ASKED
+                if (there) return@collectLatest
+                if (broken) {
+                    _waiting.value = Waiting.FAILED
+                    return@collectLatest
+                }
+                delay(LATE_MS)
+                _waiting.value = Waiting.LATE
+                delay(FAILED_MS - LATE_MS)
+                _waiting.value = Waiting.FAILED
+            }
+        }
         try {
+            // Under way already: this asking is the one it would begin with
+            asking?.join()
+            var ready = justAnswered().takeIf { words.tryReceive().isFailure }
+            // Asked for anew too: the app may have been updated since, and its pictures with it
+            if (ready == null) resources = null
+            tell(client(), "shown") { it.sendOnTileEnterEvent() }
+            followed = true
             launch {
                 for (word in words) {
                     asks.trySend(NOTHING)
@@ -110,7 +178,8 @@ class WearTile(private val context: Context, val component: ComponentName, priva
             asks.trySend(NOTHING)
             for (state in asks) {
                 stale?.cancel()
-                val tile = ready ?: ask(state)
+                // A tap needs an answer of its own
+                val tile = ready.takeIf { state === NOTHING } ?: ask(state)
                 ready = null
                 if (tile == null) {
                     // Once more in a while – an app may only be starting –, then not before the card is come back to
@@ -133,13 +202,27 @@ class WearTile(private val context: Context, val component: ComponentName, priva
                 }
             }
         } finally {
+            waits.cancel()
+            // Out of sight nothing is waited for: a ring that turned there would ask for every frame
+            _waiting.value = Waiting.ASKED
+            if (followed) tell(client(), "left") { it.sendOnTileLeaveEvent() }
             followed = false
-            tell(client(), "left") { it.sendOnTileLeaveEvent() }
         }
     }
 
-    /** The app's answer, with its pictures at hand; null when there is none. */
-    private suspend fun ask(state: State): Tile? = try {
+    /** The app's answer, with its pictures at hand; null when there is none, or it was given up. */
+    private suspend fun ask(state: State): Tile? = coroutineScope {
+        val answering = async { call(state) }
+        calling = answering
+        try {
+            answering.await()
+        } catch (e: CancellationException) {
+            ensureActive()
+            null
+        }
+    }
+
+    private suspend fun call(state: State): Tile? = try {
         // Out of use until it has answered: a client whose app went away during a call binds it once more at the next
         // one and forgets the first binding, which then nobody lets go of. Left alone, it lets go by itself
         val asked = client()
@@ -156,8 +239,8 @@ class WearTile(private val context: Context, val component: ComponentName, priva
         answer = tile to SystemClock.elapsedRealtime()
         tile
     } catch (e: Exception) {
-        // Cancelled from outside: the card isn't looked at any more. Otherwise no answer, whatever the reason – also
-        // the client's own time limit, which comes as a cancellation
+        // Cancelled from outside: the card isn't looked at any more, or the user asks anew. Otherwise no answer,
+        // whatever the reason – also the client's own time limit, which comes as a cancellation
         currentCoroutineContext().ensureActive()
         Log.w(TAG, "No answer from ${component.flattenToShortString()}: ${e.javaClass.simpleName}")
         null
@@ -168,14 +251,22 @@ class WearTile(private val context: Context, val component: ComponentName, priva
         while (true) delay(look(tile) ?: return)
     }
 
-    /** What [tile] is to look like now, and for how long, in milliseconds; null: for good. */
+    /** What [tile] is to look like now, and for how long, in milliseconds; null: for good, or – nothing in it is true now – until its app has answered once more. */
     private fun look(tile: Tile): Long? {
         val timeline = tile.tileTimeline ?: return null
         val pictures = resources ?: return null
         val entries = TilesTimelineCache(timeline)
         val now = System.currentTimeMillis()
-        val entry = entries.findTileTimelineEntryForTime(now) ?: entries.findClosestTileTimelineEntry(now) ?: return null
-        entry.layout?.let { _look.value = TileLook(it, pictures, tile.state) }
+        val entry = entries.findTileTimelineEntryForTime(now)
+        if (entry == null) {
+            _look.value = null
+            changed()
+            return null
+        }
+        entry.layout?.let {
+            broken = false
+            _look.value = TileLook(it, pictures, tile.state, entry.validity?.endMillis ?: Long.MAX_VALUE)
+        }
         val until = entries.findCurrentTimelineEntryExpiry(entry, now)
         return if (until == Long.MAX_VALUE) null else (until - now).coerceAtLeast(ENTRY_MS)
     }
@@ -216,6 +307,10 @@ class WearTile(private val context: Context, val component: ComponentName, priva
 
         /** At least this long between two askings that no tap asked for. */
         const val APART_MS = 5_000L
+
+        /** After so long without an answer it is said that one is waited for, and that there is none. */
+        const val LATE_MS = 500L
+        const val FAILED_MS = 5_000L
 
         /** A timeline's entry shows at least this long, whatever the app says. */
         const val ENTRY_MS = 1_000L

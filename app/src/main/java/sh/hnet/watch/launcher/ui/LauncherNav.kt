@@ -4,6 +4,7 @@ import android.app.PendingIntent
 import android.content.ActivityNotFoundException
 import sh.hnet.watch.launcher.ambient.Stays
 import sh.hnet.watch.launcher.cards.Card
+import sh.hnet.watch.launcher.cards.CardInfo
 import sh.hnet.watch.launcher.media.PlaybackInfo
 import androidx.compose.runtime.produceState
 import sh.hnet.watch.launcher.notifications.NotificationAction
@@ -231,6 +232,9 @@ fun LauncherNav(
     val rowSeen = backStack.size == 1 && homeFront && screenOn && !ambient
     LaunchedEffect(beside, rowSeen) { if (rowSeen) beside.forEach { if (it is Card.Tile) app.tiles.of(it.component).ahead() } }
 
+    val offered by app.cardChoice.offered.collectAsState()
+    val cardInfos = remember(offered) { offered.associateBy(CardInfo::card) }
+
     // An action of a phone notification: waiting for the phone's answer, then what it said ([BridgeContract]'s results)
     var phoneActionRunning by remember { mutableStateOf(false) }
     var phoneActionResult by remember { mutableStateOf<Int?>(null) }
@@ -397,7 +401,7 @@ fun LauncherNav(
                                 PlaybackScreen(info, app.playback, phoneAway = away, controlsEnabled = !(away && info.fromPhone), shown = screenOn && here, dimmed = ambientNow.takeIf { ambient })
                             }
                         }
-                        is Card.Tile -> TileCard(app.tiles.of(card.component), looked = here && cards.card == card && rowSeen)
+                        is Card.Tile -> TileCard(app.tiles.of(card.component), cardInfos[card], looked = here && cards.card == card && rowSeen, still = reducedMotion)
                     }
                 },
             )
