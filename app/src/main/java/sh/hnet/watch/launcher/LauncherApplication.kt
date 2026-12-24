@@ -309,11 +309,6 @@ class LauncherApplication : Application() {
                 topAtSleep = topActivity()
             }
         }
-        // The launcher shows when locked: as the watch locks, its screens above the face (the app list) close, or they
-        // would show on a locked watch (LOGIKA-4 §5). Another app in front is left alone here – an alarm or a call
-        // that will ring over the lock must not end behind the face; the waking above brings the face over the app
-        // the user left. A trusted watch doesn't lock with its screen: it wakes where it was (SPEC §3.8).
-        lock.locking = { if (topActivity() == homeActivity && getSystemService(UserManager::class.java).isUserUnlocked) bringFace() }
     }
 
     /** The face in front if that is what a waking with [target] shows. */

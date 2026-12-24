@@ -31,8 +31,8 @@ data class LockStatus(
  * Android 11 has no keyguard state listener: the state is read again when the screen turns on, when the user gets past
  * the keyguard ([Intent.ACTION_USER_PRESENT]) and when the home resumes ([refresh]). The two moments the watch locks
  * are known without reading, and counted as locked at once: trust ends (Android locks then,
- * `LOCK_SCREEN_WHEN_TRUST_LOST`) and the screen goes off without trust (`WatchLockPolicy` locks then). [locking]
- * reports them, for the launcher's screens above the face to close.
+ * `LOCK_SCREEN_WHEN_TRUST_LOST`) and the screen goes off without trust (`WatchLockPolicy` locks then).
+ * As it locks, the home closes its screens above the face.
  */
 class LockState(private val context: Context) {
     private val keyguard = context.getSystemService(KeyguardManager::class.java)
@@ -40,9 +40,6 @@ class LockState(private val context: Context) {
 
     private val _status = MutableStateFlow(LockStatus())
     val status: StateFlow<LockStatus> = _status.asStateFlow()
-
-    /** Called when the watch locks (main thread). */
-    var locking: () -> Unit = {}
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -78,7 +75,6 @@ class LockState(private val context: Context) {
             return
         }
         _status.value = LockStatus(locked = true, notifications = readSettings())
-        locking()
     }
 
     /** A PIN is set. */

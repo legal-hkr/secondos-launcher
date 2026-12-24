@@ -18,13 +18,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.core.graphics.drawable.toBitmap
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
@@ -99,8 +98,9 @@ fun AppsScreen(
 /** An app's icon, loaded off the main thread for the visible rows only (SPEC §6). */
 @Composable
 internal fun AppIcon(app: AppEntry, loadIcon: (AppEntry) -> Drawable?, modifier: Modifier) {
+    val px = with(LocalDensity.current) { ButtonDefaults.LargeIconSize.roundToPx() }
     val icon by produceState<ImageBitmap?>(null, app) {
-        value = withContext(Dispatchers.IO) { loadIcon(app)?.toBitmap()?.asImageBitmap() }
+        value = withContext(Dispatchers.IO) { imageOf(px) { loadIcon(app) } }
     }
     Box(modifier, contentAlignment = Alignment.Center) {
         icon?.let { Image(it, contentDescription = null, modifier = Modifier.fillMaxSize()) }

@@ -35,6 +35,7 @@ import sh.hnet.watch.launcher.ui.OptionsScreen
 import sh.hnet.watch.launcher.ui.OptionsState
 import sh.hnet.watch.launcher.ui.TilesEdit
 import sh.hnet.watch.launcher.ui.TilesScreen
+import sh.hnet.watch.launcher.ui.open
 
 /** The options' screens. */
 private sealed interface OptionsRoute {
@@ -106,11 +107,11 @@ private fun OptionsNav(onFinish: () -> Unit) {
                                 tiles = cards.size,
                                 playbackAutoShow = values.getValue(LauncherOption.PLAYBACK_AUTO_SHOW),
                             ),
-                            onButton = { backStack.add(OptionsRoute.Button(it)) },
-                            onFaces = { backStack.add(OptionsRoute.Faces) },
+                            onButton = { backStack.open(OptionsRoute.Button(it)) },
+                            onFaces = { backStack.open(OptionsRoute.Faces) },
                             onTiles = {
                                 edit.open(null)
-                                backStack.add(OptionsRoute.Tiles)
+                                backStack.open(OptionsRoute.Tiles)
                             },
                             // In the app's scope: leaving the page must not cut the write or the bridge's notice (review)
                             onWristRaise = { on -> app.scope.launch { app.options.set(LauncherOption.WRIST_RAISE, on) } },
@@ -146,7 +147,7 @@ private fun OptionsNav(onFinish: () -> Unit) {
                             context.startActivity(open, ActivityOptions.makeCustomAnimation(context, 0, 0).toBundle())
                             opened = true
                         },
-                        onAdd = { if (backStack.lastOrNull() == OptionsRoute.Tiles) backStack.add(OptionsRoute.AddTile) },
+                        onAdd = { if (backStack.lastOrNull() == OptionsRoute.Tiles) backStack.open(OptionsRoute.AddTile) },
                     )
                 }
                 entry<OptionsRoute.AddTile> {

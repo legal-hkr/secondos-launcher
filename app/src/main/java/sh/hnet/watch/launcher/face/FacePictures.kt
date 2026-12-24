@@ -3,10 +3,8 @@ package sh.hnet.watch.launcher.face
 import android.content.ComponentName
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.Icon
-import androidx.core.graphics.createBitmap
 import androidx.core.graphics.drawable.toBitmap
 import androidx.core.graphics.scale
 import kotlinx.coroutines.CoroutineScope
@@ -17,6 +15,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import sh.hnet.watch.launcher.R
+import sh.hnet.watch.launcher.ui.fitted
 import java.io.ByteArrayOutputStream
 import java.security.MessageDigest
 import java.util.Locale
@@ -160,29 +159,6 @@ class FacePictures(private val context: Context, private val scope: CoroutineSco
             }
         }
         return shipped[face.component]
-    }
-
-    /**
-     * The drawable whole in a square of [px]: drawn at its own size with the canvas scaled to fit, as an ImageView shows
-     * one. Given other bounds instead, a layer of a fixed size still draws at that size from the corner: a face's icons
-     * made of one 200 px layer came out as their top left quarter (owner's test, 19 Dec 2026). One without a size of its
-     * own takes the square.
-     */
-    private fun Drawable.fitted(px: Int): Bitmap {
-        val bitmap = createBitmap(px, px)
-        val canvas = Canvas(bitmap)
-        val width = intrinsicWidth
-        val height = intrinsicHeight
-        if (width > 0 && height > 0) {
-            val scale = minOf(px / width.toFloat(), px / height.toFloat())
-            canvas.translate((px - width * scale) / 2f, (px - height * scale) / 2f)
-            canvas.scale(scale, scale)
-            setBounds(0, 0, width, height)
-        } else {
-            setBounds(0, 0, px, px)
-        }
-        draw(canvas)
-        return bitmap
     }
 
     private fun picture(bitmap: Bitmap): Picture {

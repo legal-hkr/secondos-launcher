@@ -61,12 +61,12 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.layout.Row
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.graphics.drawable.toBitmap
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
@@ -576,6 +576,9 @@ private fun PhoneMark(away: Boolean) {
     )
 }
 
+/** The size an icon is drawn at: that of the largest place there is for one, twice the smallest. */
+private val ICON_DRAWN = 32.dp
+
 /**
  * Whose notification it is: its avatar, round, when it carries one (bridge LOGIKA-4 D76); else the app's icon – the
  * watch app's, or for a notification from the phone the one it carries.
@@ -583,12 +586,13 @@ private fun PhoneMark(away: Boolean) {
 @Composable
 private fun AppIcon(item: NotificationItem, appIcon: (String) -> Drawable?, modifier: Modifier, avatar: Boolean = true) {
     val context = LocalContext.current
+    val px = with(LocalDensity.current) { ICON_DRAWN.roundToPx() }
     val shownAvatar = item.avatar.takeIf { avatar }
     val avatarImage by produceState<ImageBitmap?>(null, shownAvatar) {
-        value = shownAvatar?.let { withContext(Dispatchers.IO) { it.icon.loadDrawable(context)?.toBitmap()?.asImageBitmap() } }
+        value = shownAvatar?.let { withContext(Dispatchers.IO) { imageOf(px, crop = true) { it.icon.loadDrawable(context) } } }
     }
     val icon by produceState<ImageBitmap?>(null, item.packageName, item.icon) {
-        value = withContext(Dispatchers.IO) { (item.icon?.icon?.loadDrawable(context) ?: appIcon(item.packageName))?.toBitmap()?.asImageBitmap() }
+        value = withContext(Dispatchers.IO) { imageOf(px) { item.icon?.icon?.loadDrawable(context) ?: appIcon(item.packageName) } }
     }
     Box(modifier) {
         val picture = avatarImage

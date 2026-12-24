@@ -58,6 +58,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.wear.compose.foundation.requestFocusOnHierarchyActive
 import androidx.wear.compose.material3.Card
 import androidx.wear.compose.material3.CardDefaults
@@ -104,14 +107,18 @@ fun PlaybackScreen(info: PlaybackInfo, playback: Playback, phoneAway: Boolean, c
         return
     }
     // The time and the arc move once a second while playing, on whole seconds of the position (§4.2.1): no frame-by-frame drawing
-    val now by produceState(SystemClock.elapsedRealtime(), info, shown) {
-        value = SystemClock.elapsedRealtime()
-        // Nothing to count without a length (a stream shows no time), nor at the end, where the position stands still
-        while (info.playing && shown && info.duration > 0) {
-            val position = info.positionAt(value)
-            if (position >= info.duration) break
-            delay(((1000 - position % 1000) / info.speed).toLong().coerceIn(50, 1000))
+    val lifecycle = LocalLifecycleOwner.current
+    val now by produceState(SystemClock.elapsedRealtime(), info, shown, lifecycle) {
+        // Another app in front: nothing is drawn any more, and this would count on (review)
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             value = SystemClock.elapsedRealtime()
+            // Nothing to count without a length (a stream shows no time), nor at the end, where the position stands still
+            while (info.playing && shown && info.duration > 0) {
+                val position = info.positionAt(value)
+                if (position >= info.duration) break
+                delay(((1000 - position % 1000) / info.speed).toLong().coerceIn(50, 1000))
+                value = SystemClock.elapsedRealtime()
+            }
         }
     }
     // Never before the state itself: the first frame after a change still has the clock of the one before (review)
@@ -165,7 +172,7 @@ fun PlaybackScreen(info: PlaybackInfo, playback: Playback, phoneAway: Boolean, c
                 IconButton(onClick = playback::previous, enabled = controlsEnabled && info.canPrevious) {
                     Icon(painterResource(R.drawable.ic_skip_previous), contentDescription = stringResource(R.string.playback_previous))
                 }
-                PlayPauseButton(info, playback, controlsEnabled, IconToggleButtonDefaults.LargeSize, large = true)
+                PlayPauseButton(info, playback, controlsEnabled, IconToggleButtonDefaults.LargeSize, large = true, moves = shown)
                 IconButton(onClick = playback::next, enabled = controlsEnabled && info.canNext) {
                     Icon(painterResource(R.drawable.ic_skip_next), contentDescription = stringResource(R.string.playback_next))
                 }
@@ -297,10 +304,10 @@ private val SHIFTS = listOf(0.dp to 0.dp, 2.dp to 0.dp, 2.dp to 2.dp, 0.dp to 2.
 /**
  * Play or pause (SPEC §4.2.6): Wear M3's toggle, a circle while playing and the theme's medium shape while paused – as
  * the family's Music app –, in the primary colour either way. While the playback starts up, the indeterminate
- * indicator in place of the icon.
+ * indicator in place of the icon – unless it is out of sight ([moves] false), where it would ask for every frame.
  */
 @Composable
-private fun PlayPauseButton(info: PlaybackInfo, playback: Playback, enabled: Boolean, size: androidx.compose.ui.unit.Dp, large: Boolean) {
+private fun PlayPauseButton(info: PlaybackInfo, playback: Playback, enabled: Boolean, size: androidx.compose.ui.unit.Dp, large: Boolean, moves: Boolean = true) {
     val playing = info.playing || info.buffering
     val label = stringResource(if (playing) R.string.playback_pause else R.string.playback_play)
     val primary = MaterialTheme.colorScheme.primary
@@ -314,7 +321,7 @@ private fun PlayPauseButton(info: PlaybackInfo, playback: Playback, enabled: Boo
         shapes = IconToggleButtonDefaults.variantAnimatedShapes(uncheckedShape = MaterialTheme.shapes.medium, checkedShape = CircleShape),
     ) {
         val iconSize = if (large) IconToggleButtonDefaults.LargeIconSize else IconToggleButtonDefaults.SmallIconSize
-        if (info.buffering) {
+        if (info.buffering && moves) {
             CircularProgressIndicator(Modifier.size(iconSize))
         } else {
             Icon(painterResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play_arrow), contentDescription = null, modifier = Modifier.size(iconSize))

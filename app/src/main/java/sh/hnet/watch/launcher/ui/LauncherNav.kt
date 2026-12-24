@@ -88,6 +88,16 @@ sealed interface Route {
     data object AddTile : Route
 }
 
+/**
+ * [screen] on top, and in the stack once: the navigation keeps what each screen remembers under its route, and the same
+ * one twice ends the app on the way back (review: a second tap before the first was drawn).
+ */
+fun <T> MutableList<T>.open(screen: T) {
+    if (lastOrNull() == screen) return
+    remove(screen)
+    add(screen)
+}
+
 /** How long the charging ring shows (SPEC §3.2.4). */
 private const val CHARGING_RING_MS = 3000L
 
@@ -158,7 +168,7 @@ fun LauncherNav(
     /** Opens a notification or its group; on a locked watch after the PIN (D35), then in full. */
     fun openNotification(entry: NotificationEntry) = gate.run {
         val group = entry.newest.groupKey
-        backStack.add(if (entry.isGroup && group != null) Route.NotificationGroup(group) else Route.Notification(entry.newest.key))
+        backStack.open(if (entry.isGroup && group != null) Route.NotificationGroup(group) else Route.Notification(entry.newest.key))
     }
     val appIcon = { packageName: String -> app.apps.packageIcon(packageName) }
     val haptics = LocalHapticFeedback.current
@@ -192,7 +202,7 @@ fun LauncherNav(
         // By what cards there are, not by the row's: right after the PIN it has none yet, and shows this one as they come (review)
         if (Card.Player !in app.cards.value) {
             app.playback.recallStart()
-            if (Route.Playback !in backStack) backStack.add(Route.Playback)
+            backStack.open(Route.Playback)
             return
         }
         val coming = if (backStack.size == 1 && cards.onFace) Passing.COMES_OVER_FACE else Passing.COMES
@@ -392,7 +402,7 @@ fun LauncherNav(
                                     currentImage = app.faceHost.renderCurrent()?.let { face to it }
                                     app.faceHost.dismissFailureNote()
                                     // Only from the face: a crown press meanwhile went elsewhere
-                                    if (backStack.size == 1 && panels.panel == null && cards.card == null) backStack.add(Route.Picker)
+                                    if (backStack.size == 1 && panels.panel == null && cards.card == null) backStack.open(Route.Picker)
                                     openingPicker = false
                                 }
                             }
@@ -423,7 +433,7 @@ fun LauncherNav(
                 onHold = { card ->
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     edit.open(card)
-                    backStack.add(Route.Tiles)
+                    backStack.open(Route.Tiles)
                 },
                 name = { cardInfos[it]?.name.orEmpty() },
             )
@@ -461,7 +471,7 @@ fun LauncherNav(
                                     onDoNotDisturb = app.notifications::setDoNotDisturb,
                                     onOpen = { route ->
                                         // The networks' and devices' lists need the PIN on a locked watch; brightness, the flashlight and the power menu don't (D35 B)
-                                        if (route == Route.QuickWifi || route == Route.QuickBluetooth) gate.run { backStack.add(route) } else backStack.add(route)
+                                        if (route == Route.QuickWifi || route == Route.QuickBluetooth) gate.run { backStack.open(route) } else backStack.open(route)
                                     },
                                     onSettings = { gate.run { if (!tryStart(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))) cantOpen = true } },
                                     // Another app, so behind the PIN on a locked watch – as Settings itself; the stepper it stands in for isn't
@@ -532,7 +542,7 @@ fun LauncherNav(
                                 if (backStack.lastOrNull() == Route.Tiles) backStack.retainAll(listOf(Route.Face))
                             }
                         },
-                        onAdd = { if (backStack.lastOrNull() == Route.Tiles) backStack.add(Route.AddTile) },
+                        onAdd = { if (backStack.lastOrNull() == Route.Tiles) backStack.open(Route.AddTile) },
                     )
                 }
             }
@@ -543,7 +553,8 @@ fun LauncherNav(
                 onBack = {
                     // Left by the user: the playback screen doesn't show by itself again before the next start
                     if (backStack.lastOrNull() == Route.Playback) app.playback.dismissStart()
-                    backStack.removeLastOrNull()
+                    // Never the face: a second Back may come before this is drawn without the screen the first one closed (review)
+                    if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
                 },
                 sceneStrategies = listOf(rememberSwipeDismissableSceneStrategy()),
                 entryProvider = entryProvider {
@@ -570,7 +581,7 @@ fun LauncherNav(
                                 backStack.retainAll(listOf(Route.Face))
                             },
                             onEdit = { face -> if (tryStart(app.faceHost.editIntent(face))) app.faceHost.editStarted() else cantOpen = true },
-                            onAllFaces = { backStack.add(Route.AllFaces) },
+                            onAllFaces = { backStack.open(Route.AllFaces) },
                             reducedMotion = reducedMotion,
                         )
                     }
@@ -648,7 +659,7 @@ fun LauncherNav(
                                 onAction = { action ->
                                     gate.run {
                                         // A reply asks for its text first
-                                        if (action.reply != null) backStack.add(Route.Reply(item.key, item.actions.indexOf(action), action.title)) else runAction(item, action, null)
+                                        if (action.reply != null) backStack.open(Route.Reply(item.key, item.actions.indexOf(action), action.title)) else runAction(item, action, null)
                                     }
                                 },
                                 // The phone's actions need the phone (SPEC §3.7.7), one at a time
@@ -721,7 +732,7 @@ fun LauncherNav(
                         if (group.isEmpty()) {
                             LaunchedEffect(Unit) { backStack.remove(route) }
                         } else {
-                            NotificationGroupScreen(group, appIcon, phoneAway = phoneConnected == false) { backStack.add(Route.Notification(it.key)) }
+                            NotificationGroupScreen(group, appIcon, phoneAway = phoneConnected == false) { backStack.open(Route.Notification(it.key)) }
                         }
                     }
                 },

@@ -117,7 +117,8 @@ class QuickSettings(private val context: Context) {
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.action) {
-                WifiManager.SCAN_RESULTS_AVAILABLE_ACTION -> readNetworks()
+                // Android looks for networks all day: only for whoever has their list open, which begins with a look of its own ([scan])
+                WifiManager.SCAN_RESULTS_AVAILABLE_ACTION -> if (_networks.subscriptionCount.value > 0) readNetworks()
                 WifiManager.WIFI_STATE_CHANGED_ACTION -> {
                     val turning = setOf(WifiManager.WIFI_STATE_ENABLING, WifiManager.WIFI_STATE_DISABLING)
                     if (intent.getIntExtra(WifiManager.EXTRA_WIFI_STATE, -1) in turning || intent.getIntExtra(WifiManager.EXTRA_PREVIOUS_WIFI_STATE, -1) in turning) wifiPower.began()

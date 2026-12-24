@@ -19,6 +19,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import sh.hnet.watch.launcher.ambient.Stays
@@ -32,6 +35,7 @@ import sh.hnet.watch.launcher.ui.LauncherNav
 import sh.hnet.watch.launcher.ui.LauncherTheme
 import sh.hnet.watch.launcher.ui.PanelState
 import sh.hnet.watch.launcher.ui.Route
+import sh.hnet.watch.launcher.ui.open
 
 /** The watch's home: the face at the root, the launcher's screens above it (SPEC §3). */
 class HomeActivity : ComponentActivity() {
@@ -52,6 +56,7 @@ class HomeActivity : ComponentActivity() {
     private val gate by lazy { UnlockGate.of(this) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        dropUnreadable(intent)
         super.onCreate(savedInstanceState)
         // The face shows on a locked watch (showWhenLocked, in the manifest), occluding the keyguard; the watch stays
         // locked (LOGIKA-4 §5). What needs the PIN asks for it through the gate (D35).
@@ -109,6 +114,12 @@ class HomeActivity : ComponentActivity() {
             combine(app.cards, app.lock.status) { all, lock -> if (lock.locked) emptyList() else all }.collect(cards::set)
         }
         lifecycleScope.launch {
+            // The home shows on a locked watch: as the watch locks, its screens above the face close, or they would be
+            // read without the PIN (LOGIKA-4 §5). Also under another app: a call or an alarm that rings over the lock
+            // stays in front, and leads back to the face (review: to the notification that was open)
+            app.lock.status.map { it.locked }.distinctUntilChanged().drop(1).collect { locked -> if (locked) toFace() }
+        }
+        lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.CREATED) {
                 // After a sleep the watch wakes on the face – or on the playback screen, if that is what it fell asleep
                 // with and something is played: kept where it was, as the always-on screen showed it, however it came
@@ -120,6 +131,7 @@ class HomeActivity : ComponentActivity() {
     }
 
     override fun onNewIntent(intent: Intent) {
+        dropUnreadable(intent)
         super.onNewIntent(intent)
         // The greeting is two seconds with nothing else: the crown's press (Home) waits it out
         if (welcome) return
@@ -166,6 +178,19 @@ class HomeActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * Whoever starts the home may put anything into [intent]: extras of a class this app doesn't have can't be read, and
+     * end it at the first look (review). They go, the rest of the intent counts.
+     */
+    private fun dropUnreadable(intent: Intent?) {
+        try {
+            intent?.extras?.size()
+        } catch (e: RuntimeException) {
+            Log.w("Launcher", "Extras not read: ${e.javaClass.simpleName}")
+            intent?.replaceExtras(null as Bundle?)
+        }
+    }
+
     override fun onStart() {
         super.onStart()
         // Before anything is drawn: a tile whose time is over isn't seen as the watch wakes
@@ -206,7 +231,7 @@ class HomeActivity : ComponentActivity() {
             gate.afterUnlock { }
             return
         }
-        if (backStack.size == 1 && backStack.last() == Route.Face) backStack.add(Route.Apps)
+        if (backStack.size == 1) backStack.open(Route.Apps)
     }
 
     /**
@@ -226,7 +251,7 @@ class HomeActivity : ComponentActivity() {
         toFace()
         val key = intent.getStringExtra(EXTRA_NOTIFICATION) ?: return
         gate.run {
-            backStack.add(Route.Notification(key))
+            backStack.open(Route.Notification(key))
             overTask = intent.getIntExtra(EXTRA_OVER_TASK, -1).takeIf { it != -1 }
         }
     }
@@ -257,7 +282,7 @@ class HomeActivity : ComponentActivity() {
     /** The power menu: the crown's long press arrives as the voice assistant (SecondOS's overlay, LOGIKA §18), Settings' "Zasilanie" as [ACTION_POWER_MENU]. */
     private fun openPowerMenu() {
         onlyPowerMenu = Settings.Secure.getInt(contentResolver, SettingKeys.USER_SETUP_COMPLETE, 0) == 0
-        if (backStack.lastOrNull() != Route.PowerMenu) backStack.add(Route.PowerMenu)
+        backStack.open(Route.PowerMenu)
     }
 
     companion object {
