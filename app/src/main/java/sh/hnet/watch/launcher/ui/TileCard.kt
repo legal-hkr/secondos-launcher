@@ -1,6 +1,5 @@
 package sh.hnet.watch.launcher.ui
 
-import android.graphics.drawable.VectorDrawable
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.snap
 import androidx.compose.foundation.Image
@@ -55,6 +54,7 @@ import sh.hnet.watch.launcher.cards.TileDrawing
 import sh.hnet.watch.launcher.cards.TileLook
 import sh.hnet.watch.launcher.cards.Waiting
 import sh.hnet.watch.launcher.cards.WearTile
+import sh.hnet.watch.launcher.cards.isSign
 
 /**
  * An app's tile as a card, as its app laid it out ([WearTile]). [looked]: it is what is on the screen – the app is
@@ -145,11 +145,13 @@ fun CardIcon(info: CardInfo?, modifier: Modifier, color: Color? = null) {
     }
     val packages = LocalContext.current.packageManager
     val icon = remember(info?.service) { info?.service?.loadIcon(packages) } ?: return
-    val image = remember(icon) { icon.toBitmap(ICON_PX, ICON_PX).asImageBitmap() }
+    val drawn = remember(icon) { icon.toBitmap(ICON_PX, ICON_PX) }
+    val image = remember(drawn) { drawn.asImageBitmap() }
+    val isSign = remember(drawn) { drawn.isSign }
     val filter = when {
         color == null -> null
-        // A sign; anything else is a picture, which would be a mere shape: gray
-        icon is VectorDrawable -> ColorFilter.tint(color)
+        isSign -> ColorFilter.tint(color)
+        // A picture: gray
         else -> ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
     }
     Image(image, contentDescription = null, modifier = modifier, colorFilter = filter)

@@ -5,14 +5,17 @@ import android.content.ContentProvider
 import android.content.ContentValues
 import android.database.Cursor
 import android.graphics.Bitmap
+import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Bundle
 import androidx.core.graphics.drawable.toBitmap
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import sh.hnet.watch.launcher.LauncherApplication
 import sh.hnet.watch.launcher.apps.AppEntry
-import sh.hnet.watch.launcher.apps.AppRepository
+import sh.hnet.watch.launcher.cards.CardInfo
+import sh.hnet.watch.launcher.cards.isSign
 import sh.hnet.watch.launcher.device.ButtonPosition
 import java.io.ByteArrayOutputStream
 import java.security.MessageDigest
@@ -25,13 +28,16 @@ import java.security.MessageDigest
  * - [METHOD_GET]: every option, a [Bundle] each in [EXTRA_OPTIONS] with its [KEY] and its value – [BOOL] for a
  *   switch, [STRING] for a button's app (its component, flattened; empty for none). A button's app is one of its
  *   [CHOICES]: a bundle each with the [VALUE], the app's [LABEL] and its [ICON]'s hash – "none" first, then the app
- *   list's apps in its order, as the launcher's own screen lists them;
- * - [METHOD_SET]: the option named by the argument takes the [BOOL] or the [STRING] in the extras;
+ *   list's apps in its order, as the launcher's own screen lists them. The tiles beside the face are a [LIST]: the
+ *   visible ones in their order; their [CHOICES] are all there are, A–Z, with their app's name as the [DETAIL] where
+ *   it is another, and [SIGN] for an icon that is a shape in one color;
+ * - [METHOD_SET]: the option named by the argument takes the [BOOL], the [STRING] or the [LIST] in the extras;
  * - [METHOD_PICTURE]: the picture a choice named by the hash in the argument, as [BYTES] (WebP);
  * - [METHOD_WATCH]: what tells that an option changed – [URI], in [EXTRA_URIS].
  */
 class OptionsProvider : ContentProvider() {
-    private val pictures by lazy { AppPictures((context!!.applicationContext as LauncherApplication).apps) }
+    private val pictures = Pictures<AppEntry>({ it.component }) { (context?.applicationContext as LauncherApplication).apps.icon(it) }
+    private val tilePictures = Pictures<CardInfo>({ it.card }) { info -> context?.let(info::icon) }
 
     override fun onCreate() = true
 
@@ -58,6 +64,22 @@ class OptionsProvider : ContentProvider() {
                         pictures.hash(entry)?.let { putString(ICON, it) }
                     }
                 }
+                // Nothing of the tiles before it is known which were chosen: "none" would be a lie
+                val tiles = app.cardChoice.offered.value
+                if (tiles.isNotEmpty()) list += Bundle().apply {
+                    putString(KEY, TILES)
+                    putStringArrayList(LIST, app.cardChoice.cards.value.mapTo(ArrayList()) { it.key })
+                    tilePictures.of(tiles)
+                    putParcelableArrayList(CHOICES, tiles.mapTo(ArrayList()) { info ->
+                        Bundle().apply {
+                            putString(VALUE, info.card.key)
+                            putString(LABEL, info.name)
+                            info.appName?.let { putString(DETAIL, it) }
+                            tilePictures.hash(info)?.let { putString(ICON, it) }
+                            putBoolean(SIGN, tilePictures.isSign(info))
+                        }
+                    })
+                }
                 val buttons = runBlocking { app.settings.buttons.first() }
                 ButtonPosition.entries.forEach { position ->
                     list += Bundle().apply {
@@ -78,6 +100,12 @@ class OptionsProvider : ContentProvider() {
                     runBlocking { app.settings.setButton(position, component) }
                     return Bundle()
                 }
+                if (arg == TILES) {
+                    val keys = extras?.getStringArrayList(LIST) ?: return null
+                    // Where every change of them is made; what the bridge reads next has it
+                    runBlocking(Dispatchers.Main.immediate) { app.cardChoice.choose(keys) }
+                    return Bundle()
+                }
                 val option = arg?.let { LauncherOption.of(it) } ?: return null
                 if (extras?.containsKey(BOOL) != true) return null
                 runBlocking { app.options.set(option, extras.getBoolean(BOOL)) }
@@ -85,10 +113,13 @@ class OptionsProvider : ContentProvider() {
             }
             METHOD_PICTURE -> arg?.let { hash ->
                 // Asked right after the launcher started, before any reading of the options: the pictures are made now
+                val tiles = app.cardChoice.offered.value
                 pictures.of(app.apps.reading)
-                pictures.bytes(hash) ?: run {
+                tilePictures.of(tiles)
+                tilePictures.bytes(hash) ?: pictures.bytes(hash) ?: run {
+                    tiles.forEach(tilePictures::hash)
                     app.apps.apps.value.forEach(pictures::hash)
-                    pictures.bytes(hash)
+                    tilePictures.bytes(hash) ?: pictures.bytes(hash)
                 }
             }?.let { bytes -> Bundle().apply { putByteArray(BYTES, bytes) } }
             METHOD_WATCH -> Bundle().apply {
@@ -119,49 +150,63 @@ class OptionsProvider : ContentProvider() {
         const val KEY = "key"
         const val BOOL = "bool"
         const val STRING = "string"
+        const val LIST = "list"
         const val CHOICES = "choices"
         const val VALUE = "value"
         const val LABEL = "label"
         const val ICON = "icon"
+        const val DETAIL = "detail"
+        const val SIGN = "sign"
         const val BYTES = "bytes"
+
+        /** The tiles beside the face, as the phone knows the option. */
+        private const val TILES = "tiles"
     }
 }
 
 /**
- * The apps' icons as the phone gets them, named by their hash: small pictures made once for a reading of the app list
- * and kept until the next (an app installed, updated or gone). Called on the provider's threads.
+ * Icons as the phone gets them – the apps', the tiles' –, named by their hash: small pictures made once for a reading of
+ * what there is and kept until the next (an app installed, updated or gone). [key]: what tells one from another,
+ * [icon]: what is drawn. Called on the provider's threads.
  */
-private class AppPictures(private val apps: AppRepository) {
-    private class Picture(val hash: String, val bytes: ByteArray)
+private class Pictures<T>(private val key: (T) -> Any, private val icon: (T) -> Drawable?) {
+    private class Picture(val hash: String, val bytes: ByteArray, val sign: Boolean)
 
-    private var made = -1
-    private val byApp = HashMap<ComponentName, Picture?>()
+    private var made: Any? = null
+    private val kept = HashMap<Any, Picture?>()
 
-    /** The pictures are those of the app list's [reading]: another one than the last starts over. */
+    /** The pictures are those of [reading]: another one than the last starts over. */
     @Synchronized
-    fun of(reading: Int) {
+    fun of(reading: Any) {
         if (made != reading) {
             made = reading
-            byApp.clear()
+            kept.clear()
         }
     }
 
-    /** The hash of [app]'s icon, or null for an app without one to draw (not tried again for this reading). */
+    /** The hash of [one]'s icon, or null without one to draw (not tried again for this reading). */
     @Synchronized
-    fun hash(app: AppEntry): String? {
-        if (app.component !in byApp) byApp[app.component] = make(app)
-        return byApp[app.component]?.hash
+    fun hash(one: T): String? = picture(one)?.hash
+
+    /** Whether it is a sign in one color. */
+    @Synchronized
+    fun isSign(one: T): Boolean = picture(one)?.sign == true
+
+    @Synchronized
+    fun bytes(hash: String): ByteArray? = kept.values.firstOrNull { it?.hash == hash }?.bytes
+
+    private fun picture(one: T): Picture? {
+        val key = key(one)
+        if (key !in kept) kept[key] = make(one)
+        return kept[key]
     }
 
-    @Synchronized
-    fun bytes(hash: String): ByteArray? = byApp.values.firstOrNull { it?.hash == hash }?.bytes
-
-    private fun make(app: AppEntry): Picture? = try {
-        val bitmap = apps.icon(app)?.toBitmap(PICTURE_PX, PICTURE_PX) ?: return null
+    private fun make(one: T): Picture? = try {
+        val bitmap = icon(one)?.toBitmap(PICTURE_PX, PICTURE_PX) ?: return null
         val bytes = ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.WEBP_LOSSY, PICTURE_QUALITY, it) }.toByteArray()
-        Picture(MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }, bytes)
+        Picture(MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }, bytes, bitmap.isSign)
     } catch (e: RuntimeException) {
-        // An icon that can't be drawn: the app is listed without one
+        // An icon that can't be drawn: listed without one
         null
     }
 

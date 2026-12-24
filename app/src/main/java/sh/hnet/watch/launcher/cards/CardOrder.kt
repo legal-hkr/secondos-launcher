@@ -16,4 +16,15 @@ object CardOrder {
 
     /** [key] at the end; one that is there already stays where it is. */
     fun with(kept: List<String>, key: String): List<String> = if (key in kept) kept else kept + key
+
+    /**
+     * [new], chosen elsewhere (on the phone) as a whole from those [there] are: each once, and none that isn't there.
+     * It says nothing of those whose app is away, so they stay among the others where they were.
+     */
+    fun chosen(kept: List<String>, new: List<String>, there: Collection<String>): List<String> {
+        val chosen = new.distinct().filter { it in there }
+        val order = chosen.iterator()
+        val renewed = kept.filter { it !in there || it in chosen }.map { if (it in there) order.next() else it }
+        return renewed + order.asSequence()
+    }
 }

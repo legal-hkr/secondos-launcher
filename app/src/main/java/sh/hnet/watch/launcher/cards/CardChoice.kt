@@ -2,7 +2,10 @@ package sh.hnet.watch.launcher.cards
 
 import android.content.Context
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.graphics.drawable.Drawable
 import androidx.annotation.MainThread
+import androidx.core.content.ContextCompat
 import java.text.Collator
 import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
@@ -11,11 +14,30 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import sh.hnet.watch.launcher.R
 import sh.hnet.watch.launcher.settings.LauncherSettings
+import sh.hnet.watch.launcher.settings.optionsUri
 
 /** A card there is to choose, as it is called in the watch's language; [appName]: its app's, unless that is the same. [service]: a tile's, with its icon. */
-class CardInfo(val card: Card, val name: String, val appName: String? = null, val service: ServiceInfo? = null)
+class CardInfo(val card: Card, val name: String, val appName: String? = null, val service: ServiceInfo? = null) {
+    /** Its icon: the tile's own, or its app's. */
+    fun icon(context: Context): Drawable? =
+        if (card == Card.Player) ContextCompat.getDrawable(context, R.drawable.ic_music_note) else service?.loadIcon(context.packageManager)
+}
+
+/** An icon that is a sign, a shape in one color, to be drawn in whatever color is wanted; anything else is a picture, which would be a mere blot. */
+val Bitmap.isSign: Boolean get() = isSign(IntArray(width * height).also { getPixels(it, 0, width, 0, 0, width, height) })
+
+/** Whether [pixels] show one color on nothing. Told by what is seen well: an edge's faint pixels keep little of their color. */
+internal fun isSign(pixels: IntArray): Boolean {
+    if (pixels.none { it ushr 24 == 0 }) return false
+    val seen = pixels.firstOrNull { it ushr 24 >= 128 } ?: return false
+    return pixels.all { it ushr 24 < 128 || (0..16 step 8).all { shift -> abs((it shr shift and 0xFF) - (seen shr shift and 0xFF)) <= NEAR } }
+}
+
+/** A color kept multiplied by its opacity comes back this much off at most. */
+private const val NEAR = 3
 
 /**
  * Which cards stand beside the face, and in what order (tiles SPEC §4): chosen by the user, kept over a restart. A
@@ -40,8 +62,7 @@ class CardChoice(private val context: Context, private val settings: LauncherSet
         kept = settings.cards() ?: context.resources.getStringArray(R.array.config_defaultTiles).toList()
         readings.collect {
             val collator = Collator.getInstance(Locale.getDefault())
-            _offered.value = (tiles.offered() + CardInfo(Card.Player, context.getString(R.string.tile_player))).sortedWith { a, b -> collator.compare(a.name, b.name) }
-            renew()
+            renew((tiles.offered() + CardInfo(Card.Player, context.getString(R.string.tile_player))).sortedWith { a, b -> collator.compare(a.name, b.name) })
         }
     }
 
@@ -56,6 +77,10 @@ class CardChoice(private val context: Context, private val settings: LauncherSet
     @MainThread
     fun add(card: Card) = change { CardOrder.with(it, card.key) }
 
+    /** All of them at once, by their keys in the order they are to have: the phone's change. */
+    @MainThread
+    fun choose(keys: List<String>) = change { CardOrder.chosen(it, keys, offered.value.map { one -> one.card.key }) }
+
     private fun change(how: (List<String>) -> List<String>) {
         val now = kept ?: return
         val new = how(now)
@@ -66,8 +91,12 @@ class CardChoice(private val context: Context, private val settings: LauncherSet
         scope.launch { settings.setCards(new) }
     }
 
-    private fun renew() {
-        val there = offered.value.associateBy { it.card.key }
+    private fun renew(offered: List<CardInfo> = _offered.value) {
+        val there = offered.associateBy { it.card.key }
+        // First: whoever reads that there are some to choose from – the provider, on a thread of its own – finds the chosen ones too
         _cards.value = kept.orEmpty().mapNotNull { there[it]?.card }
+        _offered.value = offered
+        // The phone shows them too: the bridge follows, whether they changed here or there
+        context.contentResolver.notifyChange(optionsUri, null)
     }
 }

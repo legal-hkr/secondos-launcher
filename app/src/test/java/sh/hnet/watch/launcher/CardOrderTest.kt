@@ -34,4 +34,25 @@ class CardOrderTest {
         assertEquals(listOf("a", "b", "c", "d", "x"), CardOrder.with(all, "x"))
         assertEquals(all, CardOrder.with(all, "b"))
     }
+
+    @Test
+    fun allChosenAtOnce() {
+        assertEquals(listOf("c", "a"), CardOrder.chosen(all, listOf("c", "a"), all))
+        assertEquals(listOf("d", "x", "a"), CardOrder.chosen(listOf("a"), listOf("d", "x", "a"), all + "x"))
+        assertEquals(emptyList<String>(), CardOrder.chosen(all, emptyList(), all))
+        // Each once, and none the watch doesn't have
+        assertEquals(listOf("b", "a"), CardOrder.chosen(all, listOf("b", "gone", "a", "b"), all))
+    }
+
+    @Test
+    fun chosenElsewhereACardWhoseAppIsAwayStaysWhereItWas() {
+        val there = listOf("a", "c", "d", "e")
+        // As the same change made on the watch
+        assertEquals(CardOrder.moved(all, "a", 1, listOf("a", "c", "d")), CardOrder.chosen(all, listOf("c", "a", "d"), there))
+        assertEquals(CardOrder.without(all, "a"), CardOrder.chosen(all, listOf("c", "d"), there))
+        assertEquals(CardOrder.with(all, "e"), CardOrder.chosen(all, listOf("a", "c", "d", "e"), there))
+        // One put between the others
+        assertEquals(listOf("a", "b", "e", "c", "d"), CardOrder.chosen(all, listOf("a", "e", "c", "d"), there))
+        assertEquals(listOf("b"), CardOrder.chosen(all, emptyList(), there))
+    }
 }
