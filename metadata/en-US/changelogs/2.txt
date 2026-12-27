@@ -1,0 +1,24 @@
+v0.2.0
+
+New:
+- Tiles beside the watch face: the player and any app’s tile, chosen and ordered on the watch or from the phone
+- Always-on screen: the face, the player or a workout stays on, dimmed
+- Screen lock: on a locked watch the face and quick settings stay open, everything else asks for the PIN
+- Notifications from the phone under each app’s name and icon, with avatars and pictures
+- Replies to notifications: the app’s choices, quick replies or the keyboard
+- A new notification’s preview over whatever is on the screen
+- Playback screen for music on the watch or the phone, coming up by itself when playback starts
+- Battery, the day of the week and steps in the watch faces’ slots
+- Options: an app for each of the watch’s two buttons, waking by a tap
+- A mark on the face for a workout under way, and its running time on its notification
+- Watch faces, their settings, tiles and buttons can be set from the phone
+
+Changes:
+- A swiped notification is dismissed at once, and “Clear all” asks first
+- With automatic brightness on, the brightness button opens the brightness settings
+- Networks that need a password open in Settings
+
+Fixes:
+- A watch face that doesn’t start no longer leaves the screen black
+- An ongoing notification stays in the list after it was opened
+- The home screen no longer closes when an app’s icon can’t be drawn or another app starts it with unreadable data

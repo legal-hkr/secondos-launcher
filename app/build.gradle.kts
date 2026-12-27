@@ -16,8 +16,8 @@ android {
         // SecondOS runs Android 11 (API 30) with the watch's stock vendor partition
         minSdk = 30
         targetSdk = 37
-        versionCode = 1
-        versionName = "v0.1.0"
+        versionCode = 2
+        versionName = "v0.2.0"
     }
 
     buildTypes {

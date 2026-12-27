@@ -1,0 +1,24 @@
+v0.2.0
+
+Nowości:
+- Kafelki obok tarczy: odtwarzacz i kafelki dowolnych aplikacji, wybierane i układane na zegarku albo z telefonu
+- Ekran zawsze włączony: tarcza, odtwarzacz albo trening zostają na ekranie, przyciemnione
+- Blokada ekranu: na zablokowanym zegarku tarcza i szybkie ustawienia są dostępne, reszta wymaga PIN-u
+- Powiadomienia z telefonu pod nazwą i ikoną aplikacji, z awatarami i obrazami
+- Odpowiedzi na powiadomienia: propozycje aplikacji, szybkie odpowiedzi albo klawiatura
+- Podgląd nowego powiadomienia nad tym, co akurat jest na ekranie
+- Ekran odtwarzania dla muzyki z zegarka albo telefonu, pojawiający się sam po rozpoczęciu odtwarzania
+- Bateria, dzień tygodnia i kroki w polach tarcz
+- Opcje: aplikacja pod każdym z dwóch przycisków zegarka, wybudzanie stuknięciem
+- Znak trwającego treningu na tarczy i biegnący czas w jego powiadomieniu
+- Tarcze, ich ustawienia, kafelki i przyciski można ustawiać z telefonu
+
+Zmiany:
+- Przesunięte powiadomienie znika od razu, a „Wyczyść” najpierw pyta
+- Przy automatycznej jasności przycisk jasności otwiera ustawienia jasności
+- Sieci wymagające hasła otwierają się w Ustawieniach
+
+Poprawki:
+- Tarcza, która się nie uruchamia, nie zostawia już czarnego ekranu
+- Trwające powiadomienie zostaje na liście po otwarciu
+- Ekran główny nie zamyka się już, gdy nie da się narysować ikony aplikacji albo inna aplikacja uruchamia go z nieczytelnymi danymi
